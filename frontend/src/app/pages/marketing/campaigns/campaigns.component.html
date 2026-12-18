@@ -1,0 +1,260 @@
+<section class="campaigns">
+  <header class="ui-hero">
+    <div>
+      <h1 class="ui-title">Campaigns</h1>
+      <p class="ui-subtitle">Audience snapshots and delivery-safe campaign preparation.</p>
+    </div>
+    <button
+      class="ui-button ui-button--primary"
+      type="button"
+      (click)="createOpen = true"
+      [disabled]="templates.length === 0"
+    >
+      New campaign
+    </button>
+  </header>
+
+  @if (errorMessage) {
+    <div class="ui-notice ui-notice--error" role="alert">{{ errorMessage }}</div>
+  }
+  @if (successMessage) {
+    <div class="ui-notice" role="status">{{ successMessage }}</div>
+  }
+
+  <div class="campaigns__layout">
+    <aside class="campaigns__list" aria-label="Campaign list">
+      <div class="campaigns__section-header">
+        <div>
+          <h2>Campaign drafts</h2>
+          <span>{{ campaigns.length | number }} total</span>
+        </div>
+        <button class="ui-icon-button" type="button" title="Refresh campaigns" aria-label="Refresh campaigns" (click)="loadWorkspace()" [disabled]="loading">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M20 11a8.1 8.1 0 0 0-15.5-2M4 4v5h5"></path>
+            <path d="M4 13a8.1 8.1 0 0 0 15.5 2M20 20v-5h-5"></path>
+          </svg>
+        </button>
+      </div>
+
+      <div class="campaigns__list-items">
+        @if (loading) {
+          <div class="campaigns__empty">Loading campaigns...</div>
+        } @else if (campaigns.length === 0) {
+          <div class="campaigns__empty">No campaign drafts.</div>
+        } @else {
+          @for (campaign of campaigns; track campaign.id) {
+            <button
+              class="campaigns__list-item"
+              [class.campaigns__list-item--active]="selectedCampaign?.id === campaign.id"
+              type="button"
+              (click)="selectCampaign(campaign)"
+            >
+              <span class="campaigns__list-item-main">
+                <strong>{{ campaign.name }}</strong>
+                <small>{{ campaign.template.name }} · v{{ campaign.templateVersion.version }}</small>
+              </span>
+              <span class="campaigns__status" [attr.data-status]="campaign.status">{{ statusLabel(campaign.status) }}</span>
+              <span class="campaigns__list-item-meta">
+                {{ campaign.snapshotCount | number }} recipients
+                <span>{{ campaign.updatedAt | date: 'short' }}</span>
+              </span>
+            </button>
+          }
+        }
+      </div>
+    </aside>
+
+    <main class="campaigns__workspace">
+      @if (!selectedCampaign) {
+        <div class="campaigns__empty campaigns__empty--workspace">
+          Select or create a campaign.
+        </div>
+      } @else {
+        <section class="campaigns__campaign-header">
+          <div>
+            <div class="campaigns__campaign-title-row">
+              <h2>{{ selectedCampaign.name }}</h2>
+              <span class="campaigns__status" [attr.data-status]="selectedCampaign.status">
+                {{ statusLabel(selectedCampaign.status) }}
+              </span>
+            </div>
+            <span>
+              {{ selectedCampaign.template.name }} · immutable version {{ selectedCampaign.templateVersion.version }}
+            </span>
+          </div>
+          <div class="campaigns__revision">Revision {{ selectedCampaign.revision }}</div>
+        </section>
+
+        <ol class="campaigns__steps" aria-label="Campaign preparation status">
+          <li class="campaigns__step campaigns__step--active">
+            <span>1</span>
+            <div><strong>Audience preview</strong><small>Live eligibility</small></div>
+          </li>
+          <li class="campaigns__step" [class.campaigns__step--active]="selectedCampaign.snapshotAt">
+            <span>2</span>
+            <div><strong>Snapshot</strong><small>{{ selectedCampaign.snapshotAt ? 'Frozen' : 'Not created' }}</small></div>
+          </li>
+          <li class="campaigns__step" [class.campaigns__step--active]="selectedCampaign.dryRunAt">
+            <span>3</span>
+            <div><strong>Dry-run</strong><small>{{ selectedCampaign.dryRunAt ? 'Completed' : 'Not run' }}</small></div>
+          </li>
+        </ol>
+
+        <section class="campaigns__filter-band">
+          <div class="campaigns__section-header">
+            <div>
+              <h3>Audience filters</h3>
+              <span>{{ snapshotLocked() ? 'Locked by snapshot' : 'Live email eligibility' }}</span>
+            </div>
+            @if (snapshotLocked()) {
+              <span class="campaigns__lock">Snapshot locked</span>
+            }
+          </div>
+
+          <div class="campaigns__filters">
+            <label>
+              <span>Email domain</span>
+              <input class="ui-input" type="text" [(ngModel)]="filter.emailDomain" placeholder="gmail.com" [disabled]="snapshotLocked()" />
+            </label>
+            <label>
+              <span>Acquisition source</span>
+              <input class="ui-input" type="text" [(ngModel)]="filter.acquisitionSource" placeholder="supplikit" [disabled]="snapshotLocked()" />
+            </label>
+            <label>
+              <span>Marketing permission</span>
+              <select class="ui-select" [(ngModel)]="filter.marketingPermission" [disabled]="snapshotLocked()">
+                <option value="">All eligible bases</option>
+                <option value="consented">Consented only</option>
+                <option value="existing_customer_basis">Existing customer basis only</option>
+              </select>
+            </label>
+            <label>
+              <span>Minimum quality</span>
+              <input class="ui-input" type="number" min="0" max="100" [(ngModel)]="filter.minQualityScore" [disabled]="snapshotLocked()" />
+            </label>
+            <label>
+              <span>Snapshot limit</span>
+              <input class="ui-input" type="number" min="1" max="10000" [(ngModel)]="filter.limit" [disabled]="snapshotLocked()" />
+            </label>
+            <label class="campaigns__check">
+              <input type="checkbox" [(ngModel)]="filter.customerOnly" [disabled]="snapshotLocked()" />
+              <span>Customers only</span>
+            </label>
+          </div>
+
+          <div class="campaigns__filter-actions">
+            <button class="ui-button" type="button" (click)="previewAudience()" [disabled]="actionLoading || snapshotLocked()">
+              {{ actionLoading && !preview ? 'Loading...' : 'Preview audience' }}
+            </button>
+            <button class="ui-button ui-button--primary" type="button" (click)="createSnapshot()" [disabled]="actionLoading || snapshotLocked() || !preview || preview.snapshotSize === 0">
+              Create immutable snapshot
+            </button>
+          </div>
+        </section>
+
+        @if (preview || selectedCampaign.snapshotAt) {
+          <section class="ui-stats" aria-label="Audience metrics">
+            <div>
+              <span>Matched</span>
+              <strong>{{ (preview?.total || selectedCampaign.snapshotCount + selectedCampaign.snapshotExcludedCount) | number }}</strong>
+            </div>
+            <div>
+              <span>Safe now</span>
+              <strong>{{ (preview?.eligible || selectedCampaign.snapshotCount) | number }}</strong>
+            </div>
+            <div>
+              <span>Excluded</span>
+              <strong>{{ (preview?.excluded ?? selectedCampaign.snapshotExcludedCount) | number }}</strong>
+            </div>
+            <div>
+              <span>Snapshot size</span>
+              <strong>{{ (selectedCampaign.snapshotAt ? selectedCampaign.snapshotCount : preview?.snapshotSize || 0) | number }}</strong>
+            </div>
+          </section>
+        }
+
+        <section class="campaigns__dry-run-band">
+          <div>
+            <h3>Delivery dry-run</h3>
+            <span>Provider: noop · real deliveries: 0</span>
+          </div>
+          <div class="campaigns__dry-run-summary">
+            <span><strong>{{ (dryRunResult?.simulated ?? selectedCampaign.dryRunEligibleCount) | number }}</strong> simulated</span>
+            <span><strong>{{ (dryRunResult?.suppressed ?? selectedCampaign.dryRunSuppressedCount) | number }}</strong> suppressed</span>
+            <span><strong>0</strong> delivered</span>
+          </div>
+          <button class="ui-button ui-button--primary" type="button" (click)="runDryRun()" [disabled]="actionLoading || !selectedCampaign.snapshotAt">
+            Run delivery dry-run
+          </button>
+        </section>
+
+        @if (selectedCampaign.snapshotAt) {
+          <section class="campaigns__recipients">
+            <div class="campaigns__section-header">
+              <div>
+                <h3>Recipient audit</h3>
+                <span>First 50 of {{ selectedCampaign.snapshotCount | number }}</span>
+              </div>
+              <button class="ui-icon-button" type="button" title="Refresh recipients" aria-label="Refresh recipients" (click)="loadRecipients()">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M20 11a8.1 8.1 0 0 0-15.5-2M4 4v5h5"></path>
+                  <path d="M4 13a8.1 8.1 0 0 0 15.5 2M20 20v-5h-5"></path>
+                </svg>
+              </button>
+            </div>
+            <div class="campaigns__table-wrap">
+              <table>
+                <thead><tr><th>Email</th><th>Source</th><th>Permission</th><th>Quality</th><th>Validation</th><th>Current state</th></tr></thead>
+                <tbody>
+                  @if (recipients.length === 0) {
+                    <tr><td colspan="6" class="campaigns__table-empty">No recipients loaded.</td></tr>
+                  } @else {
+                    @for (recipient of recipients; track recipient.id) {
+                      <tr>
+                        <td><strong>{{ recipient.recipientEmail }}</strong><small>{{ recipient.emailDomain || 'No domain' }}</small></td>
+                        <td>{{ recipient.acquisitionSource || 'Unknown' }}</td>
+                        <td>{{ statusLabel(recipient.marketingPermissionAtSnapshot || 'unknown') }}</td>
+                        <td>{{ recipient.qualityScore | number: '1.0-0' }}</td>
+                        <td>{{ recipient.lastValidationSource || recipient.verificationStatus }}</td>
+                        <td>
+                          <span class="campaigns__recipient-status" [attr.data-status]="recipient.status">{{ statusLabel(recipient.status) }}</span>
+                          @if (recipient.currentSuppressionReason) { <small>{{ statusLabel(recipient.currentSuppressionReason) }}</small> }
+                        </td>
+                      </tr>
+                    }
+                  }
+                </tbody>
+              </table>
+            </div>
+          </section>
+        }
+      }
+    </main>
+  </div>
+</section>
+
+@if (createOpen) {
+  <div class="campaigns__modal-backdrop" (click)="createOpen = false">
+    <section class="campaigns__modal" role="dialog" aria-modal="true" aria-labelledby="create-campaign-title" (click)="$event.stopPropagation()">
+      <h2 id="create-campaign-title">Create campaign</h2>
+      <label>
+        <span>Name</span>
+        <input class="ui-input" type="text" maxlength="180" [(ngModel)]="newCampaignName" placeholder="August customers" autofocus />
+      </label>
+      <label>
+        <span>Published template</span>
+        <select class="ui-select" [(ngModel)]="newCampaignTemplateId">
+          @for (template of templates; track template.id) {
+            <option [ngValue]="template.id">{{ template.name }} · v{{ template.currentVersion }}</option>
+          }
+        </select>
+      </label>
+      <div class="campaigns__modal-actions">
+        <button class="ui-button" type="button" (click)="createOpen = false">Cancel</button>
+        <button class="ui-button ui-button--primary" type="button" (click)="createCampaign()" [disabled]="!newCampaignName.trim() || !newCampaignTemplateId || actionLoading">
+          {{ actionLoading ? 'Creating...' : 'Create draft' }}
+        </button>
+      </div>
+    </section>
+  </div>
+}

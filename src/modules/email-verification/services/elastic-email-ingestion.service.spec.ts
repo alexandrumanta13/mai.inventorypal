@@ -446,4 +446,15 @@ describe('ElasticEmailIngestionService', () => {
       }),
     );
   });
+
+  it('verifies Elastic webhook secret with constant-time comparison', () => {
+    const { service, configService } = createService();
+    configService.get.mockReturnValue('super-secret-elastic-token-12345');
+
+    expect(service.verifyWebhookSecret('super-secret-elastic-token-12345')).toBe(true);
+    expect(service.verifyWebhookSecret(['super-secret-elastic-token-12345'])).toBe(true);
+    expect(service.verifyWebhookSecret('wrong-secret')).toBe(false);
+    expect(service.verifyWebhookSecret('super-secret-elastic-token-12346')).toBe(false);
+    expect(service.verifyWebhookSecret(undefined)).toBe(false);
+  });
 });

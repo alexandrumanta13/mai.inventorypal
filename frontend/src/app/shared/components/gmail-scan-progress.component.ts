@@ -1,5 +1,6 @@
 import { Component, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
 
 interface ScanProgress {
   isScanning: boolean;
@@ -120,24 +121,23 @@ interface ScanProgress {
     .scan-toast__phase span,
     .scan-toast__stats span {
       color: var(--color-muted);
-      font-size: 0.7rem;
-      font-weight: 900;
-      text-transform: uppercase;
+      font-size: 0.75rem;
+      font-weight: 600;
     }
     .scan-toast__header h3 {
       margin: 0.1rem 0 0;
       font-size: 1rem;
-      font-weight: 900;
+      font-weight: 600;
     }
     .scan-toast__header strong {
       color: var(--color-primary);
       font-size: 1.2rem;
-      font-weight: 900;
+      font-weight: 600;
     }
     .scan-toast__bar {
       height: 10px;
       overflow: hidden;
-      background: #edf2f7;
+      background: var(--color-bg);
       border-radius: 999px;
     }
     .scan-toast__fill {
@@ -176,11 +176,11 @@ interface ScanProgress {
     }
     .scan-toast__stats strong {
       margin-top: 0.2rem;
-      font-weight: 900;
+      font-weight: 600;
     }
     .scan-toast__stats small {
       color: var(--color-muted);
-      font-size: 0.68rem;
+      font-size: 0.75rem;
     }
     .scan-toast__live {
       display: flex;
@@ -189,8 +189,8 @@ interface ScanProgress {
       gap: 0.45rem;
       margin-top: 0.9rem;
       color: var(--color-muted);
-      font-size: 0.74rem;
-      font-weight: 800;
+      font-size: 0.75rem;
+      font-weight: 600;
     }
     .scan-toast__live span {
       width: 8px;
@@ -200,7 +200,7 @@ interface ScanProgress {
       animation: pulse 1s ease-in-out infinite;
     }
     .scan-toast--complete {
-      border-color: #bbf7d0;
+      border-color: var(--color-success-border);
       background: var(--color-success-soft);
       animation: fade-in 0.3s ease-out;
     }
@@ -212,7 +212,7 @@ interface ScanProgress {
     }
     .scan-toast__complete h4 {
       margin: 0;
-      font-weight: 900;
+      font-weight: 600;
     }
     .scan-toast__complete p {
       margin: 0.15rem 0 0;
@@ -232,52 +232,56 @@ export class GmailScanProgressComponent implements OnInit, OnDestroy {
   progress: ScanProgress | null = null;
   showCompleteNotification = false;
   lastProgress: ScanProgress | null = null;
-  private eventSource: EventSource | null = null;
+  private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private destroyed = false;
+
+  constructor(private readonly http: HttpClient) {}
 
   ngOnInit(): void {
-    this.connectToProgressStream();
+    this.pollProgress();
   }
 
   ngOnDestroy(): void {
-    this.disconnectFromProgressStream();
-  }
-
-  private connectToProgressStream(): void {
-    // Connect to SSE endpoint
-    this.eventSource = new EventSource('/api/gmail/scan/progress');
-
-    this.eventSource.onmessage = (event) => {
-      const data: ScanProgress = JSON.parse(event.data);
-
-      // Check if scan just completed
-      if (this.progress?.isScanning && !data.isScanning) {
-        this.lastProgress = data;
-        this.showCompleteNotification = true;
-
-        // Hide notification after 3 seconds
-        setTimeout(() => {
-          this.showCompleteNotification = false;
-        }, 3000);
-      }
-
-      this.progress = data;
-    };
-
-    this.eventSource.onerror = (error) => {
-      console.error('SSE connection error:', error);
-      // Reconnect after 5 seconds
-      setTimeout(() => {
-        this.disconnectFromProgressStream();
-        this.connectToProgressStream();
-      }, 5000);
-    };
-  }
-
-  private disconnectFromProgressStream(): void {
-    if (this.eventSource) {
-      this.eventSource.close();
-      this.eventSource = null;
+    this.destroyed = true;
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
     }
+  }
+
+  private scheduleNextPoll(delayMs: number): void {
+    if (this.destroyed) {
+      return;
+    }
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer);
+    }
+    this.pollTimer = setTimeout(() => this.pollProgress(), delayMs);
+  }
+
+  private pollProgress(): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    this.http.get<ScanProgress>('/api/gmail/scan/progress-snapshot').subscribe({
+      next: (data) => {
+        if (this.progress?.isScanning && !data.isScanning) {
+          this.lastProgress = data;
+          this.showCompleteNotification = true;
+
+          setTimeout(() => {
+            this.showCompleteNotification = false;
+          }, 3000);
+        }
+
+        this.progress = data;
+        this.scheduleNextPoll(data.isScanning ? 2000 : 30000);
+      },
+      error: () => {
+        this.scheduleNextPoll(30000);
+      },
+    });
   }
 
   getPhaseLabel(phase: string): string {

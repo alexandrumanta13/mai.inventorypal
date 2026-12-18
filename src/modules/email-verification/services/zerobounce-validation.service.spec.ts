@@ -2,6 +2,7 @@ import { ZeroBounceValidationService } from './zerobounce-validation.service';
 import { ExternalValidationImportService } from './external-validation-import.service';
 import {
   EmailValidationMappedStatus,
+  EmailValidationSourceSegment,
   ExternalValidationProvider,
   SendEligibility,
 } from '@shared/enums/email-validation.enum';
@@ -23,6 +24,7 @@ describe('ZeroBounceValidationService', () => {
   let eventRepository: {
     create: jest.Mock;
     save: jest.Mock;
+    update: jest.Mock;
   };
   let externalValidationImportService: {
     importRows: jest.Mock;
@@ -46,6 +48,7 @@ describe('ZeroBounceValidationService', () => {
     eventRepository = {
       create: jest.fn((row) => row),
       save: jest.fn().mockResolvedValue({ id: 91 }),
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
     };
     externalValidationImportService = {
       importRows: jest.fn(),
@@ -200,6 +203,71 @@ describe('ZeroBounceValidationService', () => {
 
     expect(query.andWhere).toHaveBeenCalledWith(
       expect.stringContaining('email_validation_events zeroBounceEvent'),
+    );
+  });
+
+  it('reserves every selected row before the provider request', async () => {
+    const batch = await (service as any).createSubmittedBatch({
+      segment: 'typo_resolved',
+      sourceSegment: EmailValidationSourceSegment.TYPO_RESOLVED,
+      submittedRows: [
+        {
+          id: 12,
+          email: 'one@gmail.com',
+          source: 'manual',
+          verificationStatus: 'risky',
+          sendEligibility: SendEligibility.REVIEW,
+          doNotSendReason: 'typo_accepted_external_validation_required',
+        },
+        {
+          id: 19,
+          email: 'two@gmail.com',
+          source: 'manual',
+          verificationStatus: 'risky',
+          sendEligibility: SendEligibility.REVIEW,
+          doNotSendReason: 'typo_accepted_external_validation_required',
+        },
+      ],
+      creditsBefore: 90,
+      totalAvailable: 2,
+    });
+
+    expect(batch.id).toBe(25);
+    expect(eventRepository.save).toHaveBeenCalledTimes(2);
+    expect(eventRepository.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        batchId: 25,
+        provider: ExternalValidationProvider.ZEROBOUNCE,
+        providerStatus: 'submission_reserved',
+        mappedStatus: EmailValidationMappedStatus.PENDING,
+        reasonCode: 'external_validation_response_pending',
+      }),
+    );
+  });
+
+  it('marks provider rows missing from a response as non-resubmittable review', async () => {
+    await (service as any).markMissingProviderRows(
+      25,
+      [
+        { id: 12, email: 'one@gmail.com' },
+        { id: 19, email: 'two@gmail.com' },
+      ],
+      [{ email: 'one@gmail.com', providerStatus: 'valid' }],
+    );
+
+    expect(eventRepository.update).toHaveBeenCalledWith(
+      {
+        batchId: 25,
+        emailId: 19,
+        provider: ExternalValidationProvider.ZEROBOUNCE,
+        providerStatus: 'submission_reserved',
+      },
+      expect.objectContaining({
+        providerStatus: 'response_not_persisted',
+        mappedStatus: EmailValidationMappedStatus.UNKNOWN,
+        sendEligibility: SendEligibility.REVIEW,
+        reasonCode: 'zerobounce_response_not_persisted',
+      }),
     );
   });
 

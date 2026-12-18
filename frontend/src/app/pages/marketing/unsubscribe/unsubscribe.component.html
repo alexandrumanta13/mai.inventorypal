@@ -1,0 +1,23 @@
+<main class="unsubscribe-page">
+  <section class="unsubscribe-panel">
+    <div class="unsubscribe-panel__brand">InventoryPal</div>
+    @if (loading) {
+      <h1>Checking your link</h1>
+      <p>Please wait.</p>
+    } @else if (errorMessage) {
+      <h1>Link unavailable</h1>
+      <p>{{ errorMessage }}</p>
+    } @else if (completed) {
+      <span class="unsubscribe-panel__status">Completed</span>
+      <h1>You are unsubscribed</h1>
+      <p>{{ preview?.recipient }} will no longer receive marketing campaigns.</p>
+    } @else {
+      <span class="unsubscribe-panel__status">Email preferences</span>
+      <h1>Unsubscribe from marketing</h1>
+      <p>Confirm removal of {{ preview?.recipient }} from future marketing campaigns.</p>
+      <button class="unsubscribe-panel__button" type="button" (click)="confirm()" [disabled]="submitting">
+        {{ submitting ? 'Processing...' : 'Confirm unsubscribe' }}
+      </button>
+    }
+  </section>
+</main>

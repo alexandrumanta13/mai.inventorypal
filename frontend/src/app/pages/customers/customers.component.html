@@ -1,7 +1,6 @@
 <section class="ui-page ui-page--wide customers-page">
   <header class="ui-hero">
     <div>
-      <span class="ui-kicker">Customer quality</span>
       <h1 class="ui-title">Customers</h1>
       <p class="ui-subtitle">
         Inspect customer records, contact completeness and email quality signals imported from connected sources.
@@ -14,14 +13,14 @@
   </header>
 
   @if (errorMessage) {
-    <div class="ui-error" role="alert">{{ errorMessage }}</div>
+    <div class="ui-notice ui-notice--error" role="alert">{{ errorMessage }}</div>
   }
 
-  <div class="customers-tabs" role="tablist" aria-label="Customer workspace">
-    <button type="button" class="customers-tabs__tab" [class.customers-tabs__tab--active]="activeTab === 'list'" (click)="setActiveTab('list')">
+  <div class="ui-tabs" role="tablist" aria-label="Customer workspace">
+    <button type="button" [class.is-active]="activeTab === 'list'" (click)="setActiveTab('list')">
       Customer list
     </button>
-    <button type="button" class="customers-tabs__tab" [class.customers-tabs__tab--active]="activeTab === 'insights'" (click)="setActiveTab('insights')">
+    <button type="button" [class.is-active]="activeTab === 'insights'" (click)="setActiveTab('insights')">
       Insights
     </button>
   </div>
@@ -33,17 +32,17 @@
         <div class="ui-metric__value">{{ analytics.total | number }}</div>
         <div class="ui-metric__meta">Known contact records</div>
       </article>
-      <article class="ui-card ui-metric ui-metric--success">
+      <article class="ui-card ui-metric">
         <div class="ui-metric__label">With phone</div>
         <div class="ui-metric__value">{{ analytics.withPhone | number }}</div>
         <div class="ui-metric__meta">{{ analytics.total ? ((analytics.withPhone / analytics.total) * 100).toFixed(1) : 0 }}% reachable</div>
       </article>
-      <article class="ui-card ui-metric ui-metric--info">
+      <article class="ui-card ui-metric">
         <div class="ui-metric__label">Full profile</div>
         <div class="ui-metric__value">{{ analytics.fullProfile | number }}</div>
         <div class="ui-metric__meta">Name, email, phone, location</div>
       </article>
-      <article class="ui-card ui-metric ui-metric--warning">
+      <article class="ui-card ui-metric">
         <div class="ui-metric__label">Avg email quality</div>
         <div class="ui-metric__value">{{ analytics.averageEmailQuality?.toFixed(1) || '0.0' }}</div>
         <div class="ui-metric__meta">Score out of 100</div>
@@ -186,7 +185,7 @@
             <p class="ui-card__subtitle">How complete the CRM records are</p>
           </div>
         </div>
-        <div class="ui-card__body customers-page__completeness">
+        <div class="ui-card__body ui-stats">
           <div>
             <span>Full profile</span>
             <strong>{{ contactCompleteness.fullProfile | number }}</strong>
@@ -214,7 +213,7 @@
             <p class="ui-card__subtitle">Largest customer email domains</p>
           </div>
         </div>
-        <div class="ui-card__body customers-page__domains">
+        <div class="ui-card__body ui-stats">
           <div *ngFor="let domain of emailDomains" [class.customers-page__domain--typo]="domain.isSuspectedTypo">
             <strong>{{ domain.domain }}</strong>
             <span>{{ domain.count | number }}</span>
@@ -233,7 +232,7 @@
             <p class="ui-card__subtitle">Contacts requiring caution</p>
           </div>
         </div>
-        <div class="ui-card__body customers-page__completeness">
+        <div class="ui-card__body ui-stats">
           <div>
             <span>Disposable</span>
             <strong>{{ riskAssessment.disposableEmails | number }}</strong>

@@ -1,28 +1,12 @@
 /**
- * PM2 Production Configuration for InventoryPal Email Platform
+ * PM2 Production Configuration for MailPal (InventoryPal Email Platform)
  *
- * Server Requirements (Cloudways):
- * - Plan: General Purpose 4GB / 2 vCPU
- * - RAM: 4GB (2.5GB MariaDB + 1GB Redis + 0.5GB App)
- * - Storage: 80GB SSD
- * - Database: MariaDB 10.11+ (NOT MySQL)
- *
- * MariaDB Tuning Required (via Cloudways SSH or MySQL Manager):
- * Add to /etc/my.cnf or via Server Settings & Packages:
- *
- * [mysqld]
- * innodb_buffer_pool_size = 2G              # 50% of RAM - critical for 7M rows
- * innodb_log_file_size = 512M               # Large log for bulk inserts
- * innodb_flush_log_at_trx_commit = 2        # Faster for heavy INSERT workloads
- * max_connections = 200                     # BullMQ concurrency 50 + connections
- * innodb_flush_method = O_DIRECT            # Reduce double buffering
- * innodb_file_per_table = ON                # Better for large tables
- *
- * Why MariaDB (not MySQL):
- * - Better bulk INSERT performance (500 emails/batch × 14,071 batches)
- * - Optimized thread pool for concurrent reads/writes
- * - Superior query optimizer for 7M+ row tables with multiple indexes
- * - Cloudways default with better tuning out-of-the-box
+ * Host: supplikit-prod (Hetzner Dedicated Linux, Ubuntu 24.04)
+ * Runtime user: mailpal
+ * Release root: /srv/mailpal/current
+ * Shared env: /srv/mailpal/shared/.env.production (symlinked as .env.production)
+ * Database: MariaDB 10.11+ (mailpal on 127.0.0.1:3306)
+ * Redis: 127.0.0.1:6379 (REDIS_DB=2)
  */
 
 const fs = require('fs');
@@ -62,8 +46,9 @@ function loadEnvFile(filePath) {
     }, {});
 }
 
+const productionFileEnv = loadEnvFile(path.resolve(__dirname, '.env.production'));
 const productionEnv = {
-  ...loadEnvFile(path.resolve(__dirname, '.env.production')),
+  ...productionFileEnv,
   ...process.env,
 };
 
@@ -72,6 +57,8 @@ function env(name, fallback) {
 }
 
 const sharedProductionEnv = {
+  // Forward every variable configured in .env.production so new flags are never silently dropped
+  ...productionFileEnv,
   NODE_ENV: 'production',
   APP_NAME: env('APP_NAME', 'InventoryPal Email Platform'),
 
@@ -108,11 +95,12 @@ const sharedProductionEnv = {
   // Logging
   LOG_LEVEL: env('LOG_LEVEL', 'info'),
 
-  // Gmail API
+  // Gmail API (recurring scans disabled by default; one-time catch-up + event hooks)
   GMAIL_CLIENT_ID: env('GMAIL_CLIENT_ID'),
   GMAIL_CLIENT_SECRET: env('GMAIL_CLIENT_SECRET'),
   GMAIL_REDIRECT_URI: env('GMAIL_REDIRECT_URI'),
   GMAIL_REFRESH_TOKEN: env('GMAIL_REFRESH_TOKEN'),
+  GMAIL_SCHEDULED_SCANS_ENABLED: env('GMAIL_SCHEDULED_SCANS_ENABLED', 'false'),
 
   // OpenAI API (for LLM email categorization)
   OPENAI_API_KEY: env('OPENAI_API_KEY'),
@@ -125,15 +113,34 @@ const sharedProductionEnv = {
   ZEROBOUNCE_API_KEY: env('ZEROBOUNCE_API_KEY'),
   ZEROBOUNCE_API_BASE_URL: env('ZEROBOUNCE_API_BASE_URL', 'https://api-eu.zerobounce.net/v2'),
 
+  // Provider-independent marketing. Real SES sending remains hard-disabled in code.
+  MARKETING_TEST_RECIPIENT_ALLOWLIST: env('MARKETING_TEST_RECIPIENT_ALLOWLIST', ''),
+  MARKETING_EVENT_WEBHOOK_SECRET: env('MARKETING_EVENT_WEBHOOK_SECRET', ''),
+  MARKETING_CONSENT_SHOP_SECRETS: env('MARKETING_CONSENT_SHOP_SECRETS', '{}'),
+  MARKETING_CONSENT_WEBHOOK_MAX_SKEW_SECONDS: env('MARKETING_CONSENT_WEBHOOK_MAX_SKEW_SECONDS', '300'),
+  MARKETING_PUBLIC_APP_URL: env('MARKETING_PUBLIC_APP_URL', 'https://mailpal.inventorypal.ro'),
+  MARKETING_PUBLIC_API_URL: env('MARKETING_PUBLIC_API_URL', 'https://mailpal.inventorypal.ro/api'),
+  MARKETING_SES_SEND_ENABLED: env('MARKETING_SES_SEND_ENABLED', 'false'),
+  AWS_SES_REGION: env('AWS_SES_REGION', ''),
+  AWS_SES_FROM_EMAIL: env('AWS_SES_FROM_EMAIL', ''),
+  AWS_SES_CONFIGURATION_SET: env('AWS_SES_CONFIGURATION_SET', ''),
+  AWS_SES_SNS_TOPIC_ARNS: env('AWS_SES_SNS_TOPIC_ARNS', ''),
+
   // SuppliKit customer sync
   INVENTORYPAL_SYNC_API_URL: env('INVENTORYPAL_SYNC_API_URL'),
   INVENTORYPAL_SYNC_API_TOKEN: env('INVENTORYPAL_SYNC_API_TOKEN'),
   INVENTORYPAL_WEBHOOK_SECRET: env('INVENTORYPAL_WEBHOOK_SECRET'),
-  INVENTORYPAL_WEBHOOK_IMPORT_DAYS_BACK: env('INVENTORYPAL_WEBHOOK_IMPORT_DAYS_BACK', '2'),
+  INVENTORYPAL_WEBHOOK_IMPORT_DAYS_BACK: env('INVENTORYPAL_WEBHOOK_IMPORT_DAYS_BACK', '1'),
   INVENTORYPAL_WEBHOOK_IMPORT_LIMIT: env('INVENTORYPAL_WEBHOOK_IMPORT_LIMIT', '5000'),
+  INVENTORYPAL_WEBHOOK_COALESCE_DELAY_MS: env('INVENTORYPAL_WEBHOOK_COALESCE_DELAY_MS', '5000'),
+  INVENTORYPAL_CONSENT_IMPORT_ENABLED: env('INVENTORYPAL_CONSENT_IMPORT_ENABLED', 'false'),
   INVENTORYPAL_AUTO_IMPORT_ENABLED: env('INVENTORYPAL_AUTO_IMPORT_ENABLED', 'false'),
   INVENTORYPAL_AUTO_IMPORT_DAYS_BACK: env('INVENTORYPAL_AUTO_IMPORT_DAYS_BACK', '1'),
   INVENTORYPAL_AUTO_IMPORT_LIMIT: env('INVENTORYPAL_AUTO_IMPORT_LIMIT', '5000'),
+  INVENTORYPAL_AUTO_RECOVER_MISSING_EMAILS: env('INVENTORYPAL_AUTO_RECOVER_MISSING_EMAILS', 'true'),
+  INVENTORYPAL_RECONCILIATION_OVERLAP_DAYS: env('INVENTORYPAL_RECONCILIATION_OVERLAP_DAYS', '7'),
+  INVENTORYPAL_RECONCILIATION_MAX_DAYS: env('INVENTORYPAL_RECONCILIATION_MAX_DAYS', '365'),
+  ALLOW_PUBLIC_REGISTRATION: env('ALLOW_PUBLIC_REGISTRATION', 'false'),
 };
 
 const commonProcessConfig = {
@@ -185,6 +192,19 @@ module.exports = {
       max_memory_restart: '1200M',
       error_file: 'logs/pm2-worker-error.log',
       out_file: 'logs/pm2-worker-out.log',
+    },
+    {
+      ...commonProcessConfig,
+      name: 'inventorypal-email-import-worker',
+      script: 'dist/src/import-worker.js',
+      env_production: {
+        ...sharedProductionEnv,
+        PORT: env('IMPORT_WORKER_PORT', '3003'),
+        INVENTORYPAL_PROCESS_ROLE: 'import-worker',
+      },
+      max_memory_restart: '700M',
+      error_file: 'logs/pm2-import-worker-error.log',
+      out_file: 'logs/pm2-import-worker-out.log',
     },
   ],
 };

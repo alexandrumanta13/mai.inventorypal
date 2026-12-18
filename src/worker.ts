@@ -1,11 +1,11 @@
 import { NestFactory } from '@nestjs/core';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { AppModule } from './app.module';
 import { getInventoryPalProcessRole } from './config/process-role';
 
 async function bootstrapWorker() {
   process.env.INVENTORYPAL_PROCESS_ROLE = process.env.INVENTORYPAL_PROCESS_ROLE || 'worker';
+  const { AppModule } = await import('./app.module');
 
   const logger = new Logger('WorkerBootstrap');
   const app = await NestFactory.createApplicationContext(AppModule, {
@@ -21,7 +21,7 @@ async function bootstrapWorker() {
   logger.log(`Worker process started`);
   logger.log(`Environment: ${nodeEnv}`);
   logger.log(`Process role: ${role}`);
-  logger.log('Queues active: gmail-scan, email-verification');
+  logger.log('Queues active: gmail-scan, email-verification, typo-scan');
 }
 
 bootstrapWorker().catch((error) => {

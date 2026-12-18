@@ -1,0 +1,123 @@
+<article class="ui-card verification-bounce">
+  <div class="ui-card__header">
+    <div>
+      <h2 class="ui-card__title">Bounce recovery</h2>
+      <p class="ui-card__subtitle">Delivery failures with a recoverable customer address</p>
+    </div>
+    <span class="ui-badge" [ngClass]="statusCount('pending') > 0 ? 'ui-badge--pending' : 'ui-badge--success'">
+      {{ statusCount('pending') | number }} pending
+    </span>
+  </div>
+
+  <div class="ui-card__body">
+    <div class="ui-notice ui-notice--error" role="alert" *ngIf="errorMessage">{{ errorMessage }}</div>
+    <div class="ui-notice" role="status" *ngIf="actionMessage">{{ actionMessage }}</div>
+
+    <div class="ui-stats">
+      <div><span>Pending</span><strong>{{ statusCount('pending') | number }}</strong></div>
+      <div><span>Accepted</span><strong>{{ statusCount('approved') | number }}</strong></div>
+      <div><span>Do not send</span><strong>{{ statusCount('ignored') | number }}</strong></div>
+      <div><span>Name typo</span><strong>{{ reasonCount('name_localpart_typo') | number }}</strong></div>
+      <div><span>Domain typo</span><strong>{{ reasonCount('domain_typo') | number }}</strong></div>
+    </div>
+
+    <div class="verification-bounce__toolbar">
+      <div class="verification-segmented" role="group" aria-label="Bounce status">
+        <button type="button" [class.is-active]="status === 'pending'" (click)="setStatus('pending')">
+          Pending {{ statusCount('pending') | number }}
+        </button>
+        <button type="button" [class.is-active]="status === 'approved'" (click)="setStatus('approved')">
+          Accepted {{ statusCount('approved') | number }}
+        </button>
+        <button type="button" [class.is-active]="status === 'ignored'" (click)="setStatus('ignored')">
+          Do not send {{ statusCount('ignored') | number }}
+        </button>
+      </div>
+
+      <label class="ui-field verification-bounce__search">
+        <span class="ui-label">Search</span>
+        <input
+          class="ui-input"
+          type="search"
+          placeholder="email, suggestion, customer"
+          [(ngModel)]="search"
+          (keyup.enter)="applyFilters()"
+        />
+      </label>
+
+      <button class="ui-button" type="button" (click)="applyFilters()" [disabled]="loading || actionLoading !== ''">
+        Apply filters
+      </button>
+    </div>
+
+    <div class="ui-loading verification-bounce__loading" *ngIf="loading && candidates.length === 0">
+      <div><div class="ui-spinner"></div>Loading recoveries...</div>
+    </div>
+
+    <div class="verification-bounce__table" *ngIf="candidates.length > 0">
+      <div class="verification-bounce__row verification-bounce__row--head">
+        <span>Bounced</span>
+        <span>Proposed email</span>
+        <span>Reason & customer</span>
+        <span>Decision</span>
+      </div>
+
+      <div class="verification-bounce__row" *ngFor="let candidate of candidates; trackBy: trackCandidate">
+        <div>
+          <strong>{{ candidate.bouncedEmail }}</strong>
+          <small>{{ candidate.currentEmailStatus || 'bounce' }} · {{ candidate.bouncedAt || candidate.createdAt | date:'mediumDate' }}</small>
+        </div>
+        <div>
+          <ng-container *ngIf="editingId !== candidate.id">
+            <strong>{{ candidate.suggestedEmail }}</strong>
+            <small>{{ resolutionLabel(candidate) }}</small>
+          </ng-container>
+          <div class="verification-bounce__edit" *ngIf="editingId === candidate.id">
+            <input class="ui-input verification-bounce__edit-input" type="email" [(ngModel)]="editedEmail" (keyup.enter)="saveSuggestion(candidate)" />
+            <div class="verification-bounce__edit-actions">
+              <button class="ui-button ui-button--sm ui-button--primary" type="button" (click)="saveSuggestion(candidate)" [disabled]="actionLoading !== ''">
+                <span class="ui-spinner ui-spinner--button" *ngIf="actionLoading === 'edit-' + candidate.id" aria-hidden="true"></span>
+                Save & use
+              </button>
+              <button class="ui-button ui-button--sm" type="button" (click)="cancelEdit()" [disabled]="actionLoading !== ''">Cancel</button>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div class="verification-bounce__evidence">
+            <span class="ui-badge" [ngClass]="candidate.confidence === 'high' ? 'ui-badge--success' : 'ui-badge--info'">{{ candidate.confidence }}</span>
+            <span class="ui-badge ui-badge--muted">{{ reasonLabel(candidate.reason) }}</span>
+          </div>
+          <small>{{ formatLabel(candidate.source) }}</small>
+          <strong class="verification-bounce__customer">{{ candidate.customerName || 'No customer name' }}</strong>
+          <small class="verification-bounce__record">
+            <ng-container *ngIf="candidate.customerId">Customer #{{ candidate.customerId }}</ng-container>
+            <ng-container *ngIf="!candidate.customerId && candidate.emailId">Email #{{ candidate.emailId }}</ng-container>
+            <ng-container *ngIf="!candidate.customerId && !candidate.emailId">No linked record</ng-container>
+          </small>
+        </div>
+        <div class="verification-bounce__actions">
+          <button class="ui-button ui-button--sm ui-button--primary" type="button" *ngIf="candidate.status === 'pending'" (click)="approve(candidate)" [disabled]="actionLoading !== '' || editingId === candidate.id">
+            <span class="ui-spinner ui-spinner--button" *ngIf="actionLoading === 'approve-' + candidate.id" aria-hidden="true"></span>
+            Use suggestion
+          </button>
+          <button class="ui-button ui-button--sm" type="button" *ngIf="candidate.status === 'pending'" (click)="keepOriginal(candidate)" [disabled]="actionLoading !== '' || editingId === candidate.id">
+            <span class="ui-spinner ui-spinner--button" *ngIf="actionLoading === 'original-' + candidate.id" aria-hidden="true"></span>
+            Keep original
+          </button>
+          <button class="ui-button ui-button--sm" type="button" *ngIf="candidate.status === 'pending' && editingId !== candidate.id" (click)="startEdit(candidate)" [disabled]="actionLoading !== ''">Edit</button>
+          <button class="ui-button ui-button--sm ui-button--danger" type="button" *ngIf="candidate.status === 'pending'" (click)="markDoNotSend(candidate)" [disabled]="actionLoading !== '' || editingId === candidate.id">Do not send</button>
+          <span class="ui-badge ui-badge--muted" *ngIf="candidate.status !== 'pending'">{{ formatLabel(candidate.status) }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="ui-empty" *ngIf="!loading && candidates.length === 0">No bounce recovery candidates for this filter.</div>
+
+    <div class="verification-bounce__pager">
+      <button class="ui-button ui-button--sm" type="button" (click)="movePage(-1)" [disabled]="offset === 0 || loading || actionLoading !== ''">Previous</button>
+      <span>{{ pageLabel() }}</span>
+      <button class="ui-button ui-button--sm" type="button" (click)="movePage(1)" [disabled]="offset + limit >= total || loading || actionLoading !== ''">Next</button>
+    </div>
+  </div>
+</article>

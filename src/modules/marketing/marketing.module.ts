@@ -1,0 +1,103 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { MarketingTemplatesController } from './controllers/marketing-templates.controller';
+import { MarketingAssetsController } from './controllers/marketing-assets.controller';
+import { MarketingAsset } from './entities/marketing-asset.entity';
+import { MarketingTestSend } from './entities/marketing-test-send.entity';
+import { MarketingTemplate } from './entities/marketing-template.entity';
+import { MarketingTemplateVersion } from './entities/marketing-template-version.entity';
+import { MarketingTemplatesService } from './services/marketing-templates.service';
+import { MarketingTemplateContentService } from './services/marketing-template-content.service';
+import { MarketingAssetsService } from './services/marketing-assets.service';
+import { MarketingTestSendsService } from './services/marketing-test-sends.service';
+import { MARKETING_TEST_PROVIDER } from './providers/marketing-test-provider';
+import { NoopMarketingTestProvider } from './providers/noop-marketing-test.provider';
+import { MarketingCampaignsController } from './controllers/marketing-campaigns.controller';
+import { MarketingCampaign } from './entities/marketing-campaign.entity';
+import { MarketingCampaignRecipient } from './entities/marketing-campaign-recipient.entity';
+import { MarketingDeliveryAttempt } from './entities/marketing-delivery-attempt.entity';
+import { MarketingCampaignsService } from './services/marketing-campaigns.service';
+import { Email } from '@modules/emails/entities/email.entity';
+import { MarketingEventsController } from './controllers/marketing-events.controller';
+import { MarketingUnsubscribeController } from './controllers/marketing-unsubscribe.controller';
+import { MarketingEvent } from './entities/marketing-event.entity';
+import { MarketingUnsubscribeToken } from './entities/marketing-unsubscribe-token.entity';
+import { MarketingEventsService } from './services/marketing-events.service';
+import { MarketingUnsubscribeService } from './services/marketing-unsubscribe.service';
+import { MarketingProviderController } from './controllers/marketing-provider.controller';
+import { MARKETING_DELIVERY_PROVIDER } from './providers/marketing-delivery-provider';
+import { SesMarketingProvider } from './providers/ses-marketing.provider';
+import { SesSnsWebhookService } from './services/ses-sns-webhook.service';
+import { SnsSignatureVerifierService } from './services/sns-signature-verifier.service';
+import { MarketingConsentController } from './controllers/marketing-consent.controller';
+import { MarketingConsentEvent } from './entities/marketing-consent-event.entity';
+import { MarketingConsentCurrentState } from './entities/marketing-consent-state.entity';
+import { MarketingConsentService } from './services/marketing-consent.service';
+import { MarketingCustomerRecoveryController } from './controllers/marketing-customer-recovery.controller';
+import { MarketingCustomerRecoveryEvent } from './entities/marketing-customer-recovery-event.entity';
+import { MarketingCustomerRecoveryService } from './services/marketing-customer-recovery.service';
+import { MarketingShopConsentController } from './controllers/marketing-shop-consent.controller';
+import { MarketingConsentWebhookReceipt } from './entities/marketing-consent-webhook-receipt.entity';
+import { MarketingShopConsentService } from './services/marketing-shop-consent.service';
+
+@Module({
+  imports: [TypeOrmModule.forFeature([
+    Email,
+    MarketingAsset,
+    MarketingCampaign,
+    MarketingCampaignRecipient,
+    MarketingConsentCurrentState,
+    MarketingConsentEvent,
+    MarketingConsentWebhookReceipt,
+    MarketingCustomerRecoveryEvent,
+    MarketingDeliveryAttempt,
+    MarketingEvent,
+    MarketingTestSend,
+    MarketingTemplate,
+    MarketingTemplateVersion,
+    MarketingUnsubscribeToken,
+  ])],
+  controllers: [
+    MarketingTemplatesController,
+    MarketingAssetsController,
+    MarketingCampaignsController,
+    MarketingConsentController,
+    MarketingCustomerRecoveryController,
+    MarketingShopConsentController,
+    MarketingEventsController,
+    MarketingProviderController,
+    MarketingUnsubscribeController,
+  ],
+  providers: [
+    MarketingCampaignsService,
+    MarketingConsentService,
+    MarketingCustomerRecoveryService,
+    MarketingShopConsentService,
+    MarketingEventsService,
+    MarketingUnsubscribeService,
+    SesMarketingProvider,
+    SesSnsWebhookService,
+    SnsSignatureVerifierService,
+    MarketingTemplatesService,
+    MarketingTemplateContentService,
+    MarketingAssetsService,
+    MarketingTestSendsService,
+    {
+      provide: MARKETING_TEST_PROVIDER,
+      useClass: NoopMarketingTestProvider,
+    },
+    {
+      provide: MARKETING_DELIVERY_PROVIDER,
+      useExisting: SesMarketingProvider,
+    },
+  ],
+  exports: [
+    MarketingTemplatesService,
+    MarketingCampaignsService,
+    MarketingConsentService,
+    MarketingCustomerRecoveryService,
+    MarketingEventsService,
+    MarketingUnsubscribeService,
+  ],
+})
+export class MarketingModule {}

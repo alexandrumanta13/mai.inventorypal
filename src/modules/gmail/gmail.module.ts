@@ -1,3 +1,4 @@
+import { GmailScanControl } from './services/gmail-scan-control.service';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { BullModule } from '@nestjs/bullmq';
@@ -39,6 +40,7 @@ const gmailWorkerProviders = shouldRunWorkers()
   ],
   controllers: [GmailController],
   providers: [
+    GmailScanControl,
     GmailService,
     LLMCategorizationService,
     ScanProgressService,

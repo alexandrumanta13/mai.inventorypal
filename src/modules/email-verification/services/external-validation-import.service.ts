@@ -250,23 +250,37 @@ export class ExternalValidationImportService {
     );
 
     if (!dryRun) {
-      await this.eventRepository.save(
-        this.eventRepository.create({
-          batchId,
-          emailId: emailRecord.id,
-          provider,
-          inputEmail: row.email,
-          normalizedEmail: row.email,
-          providerStatus: row.providerStatus,
-          providerSubStatus: row.providerSubStatus,
-          mappedStatus,
-          sendEligibility: decision.sendEligibility,
-          reasonCode: decision.reasonCode,
-          confidenceScore: decision.qualityScore,
-          rawResponse: row.raw,
-          validatedAt: new Date(),
-        }),
-      );
+      const eventPayload = {
+        batchId,
+        emailId: emailRecord.id,
+        provider,
+        inputEmail: row.email,
+        normalizedEmail: row.email,
+        providerStatus: row.providerStatus,
+        providerSubStatus: row.providerSubStatus,
+        mappedStatus,
+        sendEligibility: decision.sendEligibility,
+        reasonCode: decision.reasonCode,
+        confidenceScore: decision.qualityScore,
+        rawResponse: row.raw,
+        validatedAt: new Date(),
+      };
+      const reservedEvent = batchId
+        ? await this.eventRepository.findOne({
+            where: {
+              batchId,
+              emailId: emailRecord.id,
+              provider,
+              providerStatus: 'submission_reserved',
+            },
+          })
+        : null;
+
+      if (reservedEvent) {
+        await this.eventRepository.update(reservedEvent.id, eventPayload);
+      } else {
+        await this.eventRepository.save(this.eventRepository.create(eventPayload));
+      }
 
       await this.emailRepository.update(emailRecord.id, {
         verificationStatus: decision.verificationStatus,

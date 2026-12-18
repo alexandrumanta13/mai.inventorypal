@@ -1,220 +1,251 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 ##############################################################################
-# Complete Production Deploy Script
-# Uploads code, builds, and deploys to Cloudways server
+# MailPal Production Deploy Script (Hetzner supplikit-prod)
+# - Runs local Jest + full build preflight
+# - Verifies /srv/mailpal/shared/.env.production SHA-256 remains untouched
+# - Backs up current release + MariaDB database in /srv/mailpal/backups (0600)
+# - Syncs code + compiled backend/frontend as runtime user `mailpal`
+# - Runs TypeORM production migrations
+# - Reloads PM2 processes safely and verifies https://mailpal.inventorypal.ro
 ##############################################################################
 
-set -e
+set -euo pipefail
 
-# Colors
+cd "$(dirname "$0")"
+source scripts/lib/hetzner-ssh.sh
+
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 RED='\033[0;31m'
 NC='\033[0m'
 
-# Load server credentials
-if [ ! -f ".env.server" ]; then
-  echo -e "${RED}Error: .env.server not found${NC}"
-  exit 1
+echo -e "${GREEN}╔═══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${GREEN}║         MailPal Production Deploy (supplikit-prod)        ║${NC}"
+echo -e "${GREEN}╚═══════════════════════════════════════════════════════════╝${NC}"
+echo -e "${BLUE}Target:${NC} ${MAILPAL_SSH_USER}@${MAILPAL_SSH_HOST}:${MAILPAL_REMOTE_DIR} (runtime: ${MAILPAL_RUNTIME_USER})"
+echo ""
+
+if [ "${SKIP_LOCAL_PREFLIGHT:-false}" != "true" ]; then
+  echo -e "${GREEN}Step 1: Local tests and production build${NC}"
+  npm test -- --runInBand
+  npm run build
+  echo -e "${GREEN}✓ Local tests and build passed${NC}"
+  echo ""
 fi
 
-source .env.server
+echo -e "${GREEN}Step 2: Remote pre-deploy verification & release backup${NC}"
+ENV_SHA_BEFORE="$(mailpal_ssh "sudo sha256sum '${MAILPAL_SHARED_DIR}/.env.production' | awk '{print \$1}'")"
+if [ -z "${ENV_SHA_BEFORE}" ]; then
+  echo -e "${RED}Error: could not read SHA-256 of ${MAILPAL_SHARED_DIR}/.env.production${NC}"
+  exit 1
+fi
+echo "Shared .env.production SHA-256 (before): ${ENV_SHA_BEFORE}"
 
-# Server paths
-REMOTE_DIR="/home/1619442.cloudwaysapps.com/yqcmhdmpah/public_html/inventorypal-email"
-SSH_OPTS="-o StrictHostKeyChecking=no -p ${SSH_PORT}"
-RSYNC_SSH_OPTS="ssh -o StrictHostKeyChecking=no -p ${SSH_PORT}"
-
-echo -e "${GREEN}"
-echo "╔═══════════════════════════════════════════════════════════╗"
-echo "║                                                           ║"
-echo "║         Complete Production Deploy to Cloudways          ║"
-echo "║                                                           ║"
-echo "╚═══════════════════════════════════════════════════════════╝"
-echo -e "${NC}"
-
-# Step 1: Local preflight
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo -e "${GREEN}Step 1: Local Preflight${NC}"
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo ""
-
-npm test -- --runInBand
-npm run build
-echo ""
-echo -e "${GREEN}✓ Tests and full build successful${NC}"
-echo ""
-
-# Step 2: Upload code
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo -e "${GREEN}Step 2: Upload Code to Server${NC}"
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo ""
-
-# Create remote directory
-sshpass -p "${SSH_PASSWORD}" ssh ${SSH_OPTS} ${SSH_USER}@${SSH_HOST} "mkdir -p ${REMOTE_DIR}"
-
-# Upload built code
-echo -e "${YELLOW}Uploading code...${NC}"
-sshpass -p "${SSH_PASSWORD}" rsync -avz \
-  --exclude 'node_modules' \
-  --exclude 'frontend/node_modules' \
-  --exclude '.git' \
-  --exclude '.env*' \
-  --exclude 'logs/*.log' \
-  --exclude 'database-backups' \
-  -e "${RSYNC_SSH_OPTS}" \
-  ./ ${SSH_USER}@${SSH_HOST}:${REMOTE_DIR}/
-
-echo ""
-echo -e "${GREEN}✓ Code uploaded${NC}"
-echo ""
-
-# Step 3: Install dependencies on server
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo -e "${GREEN}Step 3: Install Dependencies on Server${NC}"
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo ""
-
-sshpass -p "${SSH_PASSWORD}" ssh ${SSH_OPTS} ${SSH_USER}@${SSH_HOST} << 'EOF'
+DEPLOY_TS="$(date -u +%Y%m%d_%H%M%S)"
+mailpal_ssh "sudo -u '${MAILPAL_RUNTIME_USER}' -H bash -s" -- "${MAILPAL_REMOTE_DIR}" "${MAILPAL_BACKUP_DIR}" "${DEPLOY_TS}" <<'EOF'
 set -euo pipefail
-cd /home/1619442.cloudwaysapps.com/yqcmhdmpah/public_html/inventorypal-email
-echo "Installing backend dependencies..."
-npm install --legacy-peer-deps --production
-echo ""
-echo "✓ Dependencies installed"
-EOF
-
-echo ""
-
-# Step 4: Backup database and run migrations
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo -e "${GREEN}Step 4: Backup Database and Run Migrations${NC}"
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo ""
-
-sshpass -p "${SSH_PASSWORD}" ssh ${SSH_OPTS} ${SSH_USER}@${SSH_HOST} << 'EOF'
-set -euo pipefail
-cd /home/1619442.cloudwaysapps.com/yqcmhdmpah/public_html/inventorypal-email
-
-if [ ! -f ".env.production" ]; then
-  echo "ERROR: .env.production not found on server"
-  exit 1
-fi
-
-DB_HOST="$(DOTENV_CONFIG_PATH=.env.production node -r dotenv/config -e "console.log(process.env.DB_HOST || '')")"
-DB_PORT="$(DOTENV_CONFIG_PATH=.env.production node -r dotenv/config -e "console.log(process.env.DB_PORT || '3306')")"
-DB_USERNAME="$(DOTENV_CONFIG_PATH=.env.production node -r dotenv/config -e "console.log(process.env.DB_USERNAME || '')")"
-DB_PASSWORD="$(DOTENV_CONFIG_PATH=.env.production node -r dotenv/config -e "console.log(process.env.DB_PASSWORD || '')")"
-DB_DATABASE="$(DOTENV_CONFIG_PATH=.env.production node -r dotenv/config -e "console.log(process.env.DB_DATABASE || '')")"
-
-if [ -z "${DB_HOST}" ] || [ -z "${DB_USERNAME}" ] || [ -z "${DB_PASSWORD}" ] || [ -z "${DB_DATABASE}" ]; then
-  echo "ERROR: missing DB_* values in .env.production"
-  exit 1
-fi
-
-BACKUP_DIR="database-backups"
-BACKUP_FILE="${BACKUP_DIR}/inventorypal_email_pre_migration_$(date +%Y%m%d_%H%M%S).sql.gz"
+APP_DIR="$1"
+BACKUP_DIR="$2"
+TS="$3"
 
 mkdir -p "${BACKUP_DIR}"
-echo "Creating database backup: ${BACKUP_FILE}"
-mysqldump \
-  -h "${DB_HOST}" \
-  -P "${DB_PORT:-3306}" \
-  -u "${DB_USERNAME}" \
-  -p"${DB_PASSWORD}" \
-  "${DB_DATABASE}" | gzip > "${BACKUP_FILE}"
-echo "✓ Database backup created"
+chmod 700 "${BACKUP_DIR}"
 
-echo "Running production migrations..."
-npm run migration:run:prod
-echo "✓ Migrations completed"
+ARCHIVE="${BACKUP_DIR}/mailpal_release_pre_${TS}.tar.gz"
+tar -czf "${ARCHIVE}" \
+  -C "${APP_DIR}" \
+  --exclude='node_modules' \
+  --exclude='frontend/node_modules' \
+  --exclude='logs' \
+  --exclude='database-backups' \
+  .
+chmod 600 "${ARCHIVE}"
+echo "✓ Release backup archived: ${ARCHIVE}"
 EOF
-
-echo ""
-echo -e "${GREEN}✓ Database backup and migrations complete${NC}"
 echo ""
 
-# Step 5: Restart PM2
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo -e "${GREEN}Step 5: Restart Application with PM2${NC}"
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo ""
+echo -e "${GREEN}Step 3: Syncing release artifacts to ${MAILPAL_REMOTE_DIR}${NC}"
+rsync -az --delete \
+  --rsync-path="sudo -u ${MAILPAL_RUNTIME_USER} rsync" \
+  -e "${MAILPAL_RSYNC_RSH}" \
+  --exclude 'node_modules' \
+  --exclude 'frontend/node_modules' \
+  --exclude 'frontend/src' \
+  --exclude 'frontend/.angular' \
+  --exclude '.git' \
+  --exclude '.claude' \
+  --exclude '.codex' \
+  --exclude '.agents' \
+  --exclude '.env*' \
+  --exclude '!.env.example' \
+  --exclude 'logs' \
+  --exclude 'database-backups' \
+  --exclude 'imports' \
+  --exclude 'coverage' \
+  ./ "${MAILPAL_SSH_USER}@${MAILPAL_SSH_HOST}:${MAILPAL_REMOTE_DIR}/"
 
-sshpass -p "${SSH_PASSWORD}" ssh ${SSH_OPTS} ${SSH_USER}@${SSH_HOST} << 'EOF'
+mailpal_ssh "sudo -u '${MAILPAL_RUNTIME_USER}' -H bash -s" -- "${MAILPAL_REMOTE_DIR}" "${MAILPAL_SHARED_DIR}" "${INSTALL_DEPS:-true}" <<'EOF'
 set -euo pipefail
-cd /home/1619442.cloudwaysapps.com/yqcmhdmpah/public_html/inventorypal-email
+APP_DIR="$1"
+SHARED_DIR="$2"
+DO_INSTALL="$3"
 
-echo "Cleaning up legacy monolith PM2 process if present..."
-npx pm2 stop inventorypal-email 2>/dev/null || true
-npx pm2 delete inventorypal-email 2>/dev/null || true
+cd "${APP_DIR}"
+ln -sfn "${SHARED_DIR}/.env.production" .env.production
+ln -sfn "${SHARED_DIR}/logs" logs
 
-if npx pm2 describe inventorypal-email-api >/dev/null 2>&1; then
-  echo "Reloading API process from ecosystem config..."
-  npx pm2 reload ecosystem.config.js --only inventorypal-email-api --env production --update-env
-else
-  echo "Starting API process..."
-  npx pm2 start ecosystem.config.js --only inventorypal-email-api --env production
+if [ "${DO_INSTALL}" = "true" ]; then
+  echo "Syncing production npm dependencies..."
+  npm install --omit=dev --legacy-peer-deps --no-audit --no-fund
 fi
-
-if npx pm2 describe inventorypal-email-worker >/dev/null 2>&1; then
-  echo "Worker process already exists; leaving it running."
-  echo "Restart it explicitly only when worker/scan code must change:"
-  echo "  npx pm2 restart inventorypal-email-worker --update-env"
-else
-  echo "Starting worker process..."
-  npx pm2 start ecosystem.config.js --only inventorypal-email-worker --env production
-fi
-
-echo "Saving PM2 configuration..."
-npx pm2 save
-
-echo ""
-echo "Waiting 5 seconds for application to start..."
-sleep 5
-echo ""
-
-echo "PM2 Status:"
-npx pm2 status
-
-echo ""
-echo "Application Logs (last 20 lines):"
-npx pm2 logs inventorypal-email-api --lines 20 --nostream
 EOF
-
-echo ""
-echo -e "${GREEN}✓ Application restarted${NC}"
+echo -e "${GREEN}✓ Code & dependencies synced${NC}"
 echo ""
 
-# Step 6: Verify deployment
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo -e "${GREEN}Step 6: Verify Deployment${NC}"
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+echo -e "${GREEN}Step 4: MariaDB backup & TypeORM migrations${NC}"
+mailpal_ssh "sudo -u '${MAILPAL_RUNTIME_USER}' -H bash -s" -- "${MAILPAL_REMOTE_DIR}" "${MAILPAL_BACKUP_DIR}" "${DEPLOY_TS}" <<'EOF'
+set -euo pipefail
+APP_DIR="$1"
+BACKUP_DIR="$2"
+TS="$3"
+
+cd "${APP_DIR}"
+DB_BACKUP="${BACKUP_DIR}/mailpal_db_pre_${TS}.sql.gz"
+
+DOTENV_CONFIG_PATH=.env.production node -r dotenv/config - "${DB_BACKUP}" <<'NODE'
+const { spawnSync } = require('child_process');
+const fs = require('fs');
+
+const target = process.argv[2];
+const outFd = fs.openSync(target, 'w', 0o600);
+const dump = spawnSync(
+  'sh',
+  [
+    '-c',
+    'mysqldump --single-transaction --quick --routines --triggers -h "$DB_HOST" -P "${DB_PORT:-3306}" -u "$DB_USERNAME" "$DB_DATABASE" | gzip -c',
+  ],
+  {
+    env: {
+      ...process.env,
+      MYSQL_PWD: process.env.DB_PASSWORD,
+    },
+    stdio: ['ignore', outFd, 'inherit'],
+  },
+);
+fs.closeSync(outFd);
+if (dump.status !== 0) {
+  process.exit(dump.status || 1);
+}
+NODE
+
+echo "✓ Database backup created: ${DB_BACKUP}"
+echo "Running TypeORM production migrations..."
+npm run migration:run:prod
+echo "✓ Migrations up to date"
+EOF
 echo ""
 
-echo -e "${YELLOW}Testing login endpoint...${NC}"
-RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "http://mailpal.inventorypal.ro/api/auth/login" \
+echo -e "${GREEN}Step 5: Verify env integrity & reload PM2 processes${NC}"
+ENV_SHA_AFTER="$(mailpal_ssh "sudo sha256sum '${MAILPAL_SHARED_DIR}/.env.production' | awk '{print \$1}'")"
+if [ "${ENV_SHA_BEFORE}" != "${ENV_SHA_AFTER}" ]; then
+  echo -e "${RED}CRITICAL: ${MAILPAL_SHARED_DIR}/.env.production SHA-256 changed unexpectedly! Aborting PM2 reload.${NC}"
+  exit 1
+fi
+echo "Shared .env.production SHA-256 verified unchanged: ${ENV_SHA_AFTER}"
+
+mailpal_ssh "sudo -u '${MAILPAL_RUNTIME_USER}' -H bash -s" -- "${MAILPAL_REMOTE_DIR}" "${RESTART_WORKER:-auto}" <<'EOF'
+set -euo pipefail
+APP_DIR="$1"
+WORKER_MODE="$2"
+
+cd "${APP_DIR}"
+PM2_CMD=(npx pm2)
+if command -v pm2 >/dev/null 2>&1; then
+  PM2_CMD=(pm2)
+fi
+
+reload_or_start() {
+  local app_name="$1"
+  if "${PM2_CMD[@]}" describe "${app_name}" >/dev/null 2>&1; then
+    echo "Reloading ${app_name}..."
+    "${PM2_CMD[@]}" reload ecosystem.config.js --only "${app_name}" --env production --update-env
+  else
+    echo "Starting ${app_name}..."
+    "${PM2_CMD[@]}" start ecosystem.config.js --only "${app_name}" --env production
+  fi
+}
+
+reload_or_start "inventorypal-email-api"
+reload_or_start "inventorypal-email-import-worker"
+
+if [ "${WORKER_MODE}" = "true" ]; then
+  reload_or_start "inventorypal-email-worker"
+elif [ "${WORKER_MODE}" = "auto" ]; then
+  ACTIVE_JOBS="$(DOTENV_CONFIG_PATH=.env.production node -r dotenv/config - <<'NODE'
+const { Queue } = require('bullmq');
+const connection = {
+  host: process.env.REDIS_HOST || '127.0.0.1',
+  port: Number(process.env.REDIS_PORT || 6379),
+  username: process.env.REDIS_USERNAME || undefined,
+  password: process.env.REDIS_PASSWORD || undefined,
+  db: Number(process.env.REDIS_DB || 0),
+};
+const prefix = process.env.REDIS_USERNAME ? `${process.env.REDIS_USERNAME}:bull` : 'bull';
+(async () => {
+  const queues = ['gmail-scan', 'email-verification', 'typo-scan'].map((n) => new Queue(n, { connection, prefix }));
+  try {
+    let active = 0;
+    for (const q of queues) {
+      active += await q.getActiveCount();
+    }
+    console.log(active);
+  } finally {
+    await Promise.all(queues.map((q) => q.close()));
+  }
+})();
+NODE
+)"
+  if [ "${ACTIVE_JOBS:-0}" = "0" ]; then
+    reload_or_start "inventorypal-email-worker"
+  else
+    echo "Worker has ${ACTIVE_JOBS} active job(s); skipping worker reload (override with RESTART_WORKER=true)"
+  fi
+fi
+
+"${PM2_CMD[@]}" save
+sleep 3
+"${PM2_CMD[@]}" status
+EOF
+echo ""
+
+echo -e "${GREEN}Step 6: Public HTTPS verification (${MAILPAL_PUBLIC_URL})${NC}"
+PUBLIC_INDEX="$(curl -fsS "${MAILPAL_PUBLIC_URL}/?deploy=$(date +%s)")"
+MAIN_ASSET="$(printf '%s' "${PUBLIC_INDEX}" | sed -n 's/.*src="\([^"]*main-[^"]*\.js\)".*/\1/p' | head -1)"
+if [ -z "${MAIN_ASSET}" ]; then
+  echo -e "${RED}Error: public index does not reference a hashed main-*.js bundle${NC}"
+  exit 1
+fi
+curl -fsS -o /dev/null "${MAILPAL_PUBLIC_URL}/${MAIN_ASSET#./}"
+echo -e "${GREEN}✓ Frontend bundle live: ${MAIN_ASSET}${NC}"
+
+LOGIN_CODE="$(curl -s -o /dev/null -w "%{http_code}" -X POST "${MAILPAL_PUBLIC_URL}/api/auth/login" \
   -H "Content-Type: application/json" \
-  -d '{"email":"test@test.com","password":"test"}')
+  -d '{"email":"healthcheck@invalid.local","password":"invalid-password"}')"
+GMAIL_STATUS_CODE="$(curl -s -o /dev/null -w "%{http_code}" "${MAILPAL_PUBLIC_URL}/api/gmail/status")"
 
-if [ "$RESPONSE" = "401" ] || [ "$RESPONSE" = "400" ]; then
-  echo -e "${GREEN}✓ Auth endpoint responding (HTTP $RESPONSE)${NC}"
-else
-  echo -e "${RED}⚠ Unexpected response: HTTP $RESPONSE${NC}"
+echo "POST /api/auth/login status: ${LOGIN_CODE} (expected 401)"
+echo "GET  /api/gmail/status (unauth): ${GMAIL_STATUS_CODE} (expected 401)"
+
+if [ "${LOGIN_CODE}" != "401" ] && [ "${LOGIN_CODE}" != "400" ]; then
+  echo -e "${RED}Error: unexpected /api/auth/login status ${LOGIN_CODE}${NC}"
+  exit 1
+fi
+if [ "${GMAIL_STATUS_CODE}" != "401" ]; then
+  echo -e "${RED}Error: /api/gmail/status returned ${GMAIL_STATUS_CODE} instead of 401${NC}"
+  exit 1
 fi
 
 echo ""
-echo -e "${GREEN}═══════════════════════════════════════════════════════════${NC}"
-echo -e "${GREEN}                 Deployment Complete!                      ${NC}"
-echo -e "${GREEN}═══════════════════════════════════════════════════════════${NC}"
-echo ""
-echo -e "${YELLOW}Application URL:${NC} http://mailpal.inventorypal.ro"
-echo ""
-echo -e "${BLUE}To view logs:${NC}"
-echo "  ssh ${SSH_USER}@${SSH_HOST}"
-echo "  cd ${REMOTE_DIR}"
-echo "  npx pm2 logs inventorypal-email-api"
-echo "  npx pm2 logs inventorypal-email-worker"
-echo ""
+echo -e "${GREEN}✓ MailPal deployment verified on ${MAILPAL_PUBLIC_URL}${NC}"

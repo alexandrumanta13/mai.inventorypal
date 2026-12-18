@@ -1,3 +1,4 @@
+import { GmailScanControl, GmailScanPaused } from './gmail-scan-control.service';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectQueue } from '@nestjs/bullmq';
@@ -7,7 +8,8 @@ import { GmailScanJobData } from '../processors/gmail-scan.processor';
 /**
  * Gmail Scheduled Task Service
  *
- * Manages automated daily Gmail scans via cron jobs
+ * Recurring scans are opt-in via GMAIL_SCHEDULED_SCANS_ENABLED=true
+ * (MailPal defaults to one-time catch-up scans + event-driven webhooks).
  */
 @Injectable()
 export class GmailScheduledTask {
@@ -15,26 +17,26 @@ export class GmailScheduledTask {
 
   constructor(
     @InjectQueue('gmail-scan') private readonly gmailScanQueue: Queue<GmailScanJobData>,
+    private readonly scanControl: GmailScanControl,
   ) {}
 
+  private isScheduledScansEnabled(): boolean {
+    return process.env.GMAIL_SCHEDULED_SCANS_ENABLED === 'true';
+  }
+
   /**
-   * Daily recent Gmail scan
+   * Daily recent Gmail scan (opt-in via GMAIL_SCHEDULED_SCANS_ENABLED=true)
    * Runs at 2:00 AM every day
-   *
-   * Scans for:
-   * - Unsubscribe requests
-   * - Bounced emails
-   * - Order confirmations
-   * - Abusive/offensive emails
-   *
-   * Scans the last 36 hours to cover timezone/API delays without repeatedly
-   * reprocessing a full week after the historical scan is complete.
    */
   @Cron('0 2 * * *', {
     name: 'daily-gmail-recent-scan',
     timeZone: 'Europe/Bucharest', // Romania timezone
   })
   async handleDailyFullScan() {
+    if (!this.isScheduledScansEnabled()) {
+      return;
+    }
+
     this.logger.log('🕒 Starting daily Gmail recent scan (scheduled at 2:00 AM)');
 
     try {
@@ -66,16 +68,18 @@ export class GmailScheduledTask {
   }
 
   /**
-   * Weekly reconciliation scan
+   * Weekly reconciliation scan (opt-in via GMAIL_SCHEDULED_SCANS_ENABLED=true)
    * Runs every Sunday at 3:00 AM and looks back 7 days.
-   *
-   * This catches delayed mailbox signals without making every daily scan noisy.
    */
   @Cron('0 3 * * 0', {
     name: 'weekly-gmail-reconciliation-scan',
     timeZone: 'Europe/Bucharest',
   })
   async handleWeeklyReconciliationScan() {
+    if (!this.isScheduledScansEnabled()) {
+      return;
+    }
+
     this.logger.log('🕒 Starting weekly Gmail reconciliation scan (scheduled Sunday at 3:00 AM)');
 
     try {
@@ -114,6 +118,19 @@ export class GmailScheduledTask {
   }
 
   private async isGmailScanQueueBusy(label: string): Promise<boolean> {
+    if (await this.gmailScanQueue.isPaused()) {
+      this.logger.warn(`Skipping ${label}: Gmail scans paused`);
+      return true;
+    }
+    try {
+      await this.scanControl.assertAllowed();
+    } catch (error) {
+      if (error instanceof GmailScanPaused) {
+        this.logger.log(`Skipping ${label}: ${error.message}`);
+        return true;
+      }
+      throw error;
+    }
     const [activeCount, waitingCount, delayedCount] = await Promise.all([
       this.gmailScanQueue.getActiveCount(),
       this.gmailScanQueue.getWaitingCount(),

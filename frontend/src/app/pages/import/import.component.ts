@@ -1,4 +1,6 @@
 import { Component, OnInit } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { forkJoin, of } from 'rxjs';
 import { catchError } from 'rxjs/operators';
@@ -117,7 +119,8 @@ type RecoverableQueue = 'review' | 'auto' | 'validation' | 'ignored' | 'all';
 
 @Component({
   selector: 'app-import',
-  standalone: false,
+  standalone: true,
+  imports: [CommonModule, FormsModule],
   templateUrl: './import.component.html',
   styleUrls: ['./import.component.scss']
 })

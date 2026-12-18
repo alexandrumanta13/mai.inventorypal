@@ -260,14 +260,12 @@ Current local implementation:
   - can apply the next typo audit batch for the selected scope
   - advances the `afterId` cursor after each batch
 
-Needed next implementation:
+Implemented status as of 2026-07-11:
 
-- run the historical typo backfill over production in controlled batches
-- add actions:
-  - accept suggested correction
-  - reject as invalid/test
-  - send suggested correction to external verification such as NeverBounce
-  - merge corrected email back to the customer once verified
+- historical typo scans and cursor-based full-list processing are complete
+- typo/recovery candidates can be accepted, edited, rejected or routed to external review
+- approved corrections remain outside campaigns until their send eligibility is resolved
+- durable ZeroBounce batches preserve submitted rows and provider responses
 
 ## Unified Customer Intake Gate
 

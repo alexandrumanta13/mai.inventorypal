@@ -1,0 +1,84 @@
+<div class="verification-overview">
+  <article class="ui-card verification-panel verification-panel--primary">
+    <div class="ui-card__header">
+      <div>
+        <h2 class="ui-card__title">Intake gate</h2>
+        <p class="ui-card__subtitle">Current decisions applied before an address can be used</p>
+      </div>
+      <span class="ui-badge ui-badge--success">Connected</span>
+    </div>
+    <div class="ui-card__body">
+      <div class="ui-stats">
+        <div><span>Blocked</span><strong>{{ totals.doNotSend | number }}</strong></div>
+        <div><span>Typo review</span><strong>{{ totals.typoReview | number }}</strong></div>
+        <div><span>Risk/review</span><strong>{{ totals.riskyOrReview | number }}</strong></div>
+        <div><span>Bounces</span><strong>{{ totals.bounceInvalid | number }}</strong></div>
+      </div>
+    </div>
+  </article>
+
+  <article class="ui-card verification-panel">
+    <div class="ui-card__header">
+      <div>
+        <h2 class="ui-card__title">Internal validation</h2>
+        <p class="ui-card__subtitle">Controlled batches from addresses still awaiting a decision</p>
+      </div>
+      <span class="ui-badge" [ngClass]="queue.failed > 0 ? 'ui-badge--danger' : 'ui-badge--success'">
+        {{ queue.failed > 0 ? 'Failed jobs' : 'Healthy' }}
+      </span>
+    </div>
+    <div class="ui-card__body">
+      <div class="ui-stats">
+        <div><span>Waiting</span><strong>{{ queue.waiting | number }}</strong></div>
+        <div><span>Active</span><strong>{{ queue.active | number }}</strong></div>
+        <div><span>Failed</span><strong>{{ queue.failed | number }}</strong></div>
+      </div>
+      <div class="ui-progress" aria-label="Verification queue pressure">
+        <div class="ui-progress__bar" [style.width.%]="queuePressure()"></div>
+      </div>
+      <div class="verification-actions">
+        <label class="ui-field">
+          <span class="ui-label">Batch size</span>
+          <input class="ui-input" type="number" min="1" max="50000" [(ngModel)]="validationLimit" />
+        </label>
+        <label class="verification-checkbox">
+          <input type="checkbox" [(ngModel)]="skipSmtp" />
+          <span>DNS and syntax only</span>
+        </label>
+        <button class="ui-button" type="button" (click)="refreshRequested.emit()" [disabled]="actionLoading !== ''">
+          Refresh status
+        </button>
+        <button class="ui-button ui-button--primary" type="button" (click)="queueBatch()" [disabled]="actionLoading !== '' || totals.pendingValidation === 0">
+          <span class="ui-spinner ui-spinner--button" *ngIf="actionLoading === 'validation'" aria-hidden="true"></span>
+          Queue batch
+        </button>
+      </div>
+    </div>
+  </article>
+
+  <article class="ui-card verification-panel">
+    <div class="ui-card__header">
+      <div>
+        <h2 class="ui-card__title">Typo scan</h2>
+        <p class="ui-card__subtitle">Full-list scanner status</p>
+      </div>
+      <span class="ui-badge" [ngClass]="typoScanJob?.state === 'active' ? 'ui-badge--pending' : 'ui-badge--info'">
+        {{ typoScanLabel() }}
+      </span>
+    </div>
+    <div class="ui-card__body">
+      <div class="ui-stats">
+        <div>
+          <span>Emails scanned</span>
+          <strong>{{ typoScanCount('emails', 'scanned') | number }}</strong>
+          <small>{{ typoScanCount('emails', 'matches') | number }} matches</small>
+        </div>
+        <div>
+          <span>Customers scanned</span>
+          <strong>{{ typoScanCount('customers', 'scanned') | number }}</strong>
+          <small>{{ typoScanCount('customers', 'matches') | number }} matches</small>
+        </div>
+      </div>
+    </div>
+  </article>
+</div>

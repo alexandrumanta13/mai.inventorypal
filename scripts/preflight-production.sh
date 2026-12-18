@@ -1,62 +1,30 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 ##############################################################################
-# Production Preflight
-# Read-only checks before running a production deployment.
+# Production Preflight (Hetzner supplikit-prod)
+# Strictly read-only checks before running a production deployment.
 ##############################################################################
 
-set -e
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+source scripts/lib/hetzner-ssh.sh
 
 GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
-RED='\033[0;31m'
 NC='\033[0m'
 
-if [ ! -f ".env.server" ]; then
-  echo -e "${RED}Error: .env.server not found${NC}"
-  exit 1
-fi
-
-source .env.server
-
-REMOTE_DIR="${APP_DIR:-/home/1619442.cloudwaysapps.com/yqcmhdmpah/public_html/inventorypal-email}"
-
-if [ -z "${SSH_USER:-}" ] || [ -z "${SSH_HOST:-}" ]; then
-  echo -e "${RED}Error: SSH_USER and SSH_HOST are required in .env.server${NC}"
-  exit 1
-fi
-
-SSH_PORT="${SSH_PORT:-22}"
-
-if [ -n "${SSH_PASSWORD:-}" ]; then
-  if ! command -v sshpass >/dev/null 2>&1; then
-    echo -e "${RED}Error: SSH_PASSWORD is set but sshpass is not installed${NC}"
-    exit 1
-  fi
-
-  SSH_CMD=(
-    sshpass -p "${SSH_PASSWORD}" ssh
-    -o StrictHostKeyChecking=no
-    -p "${SSH_PORT}"
-    "${SSH_USER}@${SSH_HOST}"
-  )
-else
-  SSH_CMD=(ssh -o BatchMode=yes -o StrictHostKeyChecking=no -p "${SSH_PORT}" "${SSH_USER}@${SSH_HOST}")
-fi
-
-echo -e "${GREEN}"
-echo "╔═══════════════════════════════════════════════════════════╗"
-echo "║            InventoryPal Production Preflight             ║"
-echo "╚═══════════════════════════════════════════════════════════╝"
-echo -e "${NC}"
-echo -e "${BLUE}Target:${NC} ${SSH_USER}@${SSH_HOST}:${REMOTE_DIR}"
+echo -e "${GREEN}╔═══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${GREEN}║         MailPal Production Preflight (Hetzner)            ║${NC}"
+echo -e "${GREEN}╚═══════════════════════════════════════════════════════════╝${NC}"
+echo -e "${BLUE}Target:${NC} ${MAILPAL_SSH_USER}@${MAILPAL_SSH_HOST}:${MAILPAL_REMOTE_DIR} (runtime: ${MAILPAL_RUNTIME_USER})"
 echo ""
 
-"${SSH_CMD[@]}" 'bash -s' -- "${REMOTE_DIR}" <<'EOF'
-set -e
+mailpal_ssh "sudo -u '${MAILPAL_RUNTIME_USER}' -H bash -s" -- "${MAILPAL_REMOTE_DIR}" "${MAILPAL_SHARED_DIR}" <<'EOF'
+set -euo pipefail
 
 APP_DIR="$1"
+SHARED_DIR="$2"
 cd "${APP_DIR}"
 
 echo "== location =="
@@ -64,7 +32,7 @@ pwd
 
 echo "== env file =="
 if [ -f .env.production ]; then
-  echo ".env.production: present"
+  echo ".env.production: present ($(sha256sum "${SHARED_DIR}/.env.production" | awk '{print $1}'))"
 else
   echo ".env.production: MISSING"
   exit 20
@@ -95,6 +63,13 @@ if (missing.length > 0) {
   console.error(`required env check: FAILED (${missing.join(', ')})`);
   process.exit(21);
 }
+
+const sesSendEnabled = (process.env.MARKETING_SES_SEND_ENABLED || 'false').trim().toLowerCase();
+console.log(`marketing SES sending: ${sesSendEnabled === 'true' ? 'ENABLED' : 'disabled'}`);
+if (sesSendEnabled === 'true') {
+  console.error('marketing safety check: FAILED (MARKETING_SES_SEND_ENABLED must remain false)');
+  process.exit(24);
+}
 NODE
 
 echo "== tools =="
@@ -104,9 +79,11 @@ command -v npx >/dev/null && echo "npx: present" || { echo "npx: MISSING"; exit 
 command -v mysqldump >/dev/null && echo "mysqldump: present" || { echo "mysqldump: MISSING"; exit 23; }
 
 echo "== pm2 =="
-npx pm2 status inventorypal-email || true
-npx pm2 status inventorypal-email-api || true
-npx pm2 status inventorypal-email-worker || true
+if command -v pm2 >/dev/null 2>&1; then
+  pm2 status
+else
+  npx pm2 status || true
+fi
 
 echo "== db connectivity =="
 DOTENV_CONFIG_PATH=.env.production node -r dotenv/config - <<'NODE'
@@ -148,7 +125,7 @@ const redis = new Redis({
 (async () => {
   await redis.connect();
   const pong = await redis.ping();
-  console.log(`redis: ${pong}`);
+  console.log(`redis: ${pong} (db=${process.env.REDIS_DB || 0})`);
   redis.disconnect();
 })().catch((error) => {
   console.error(`redis: FAILED (${error.message})`);
@@ -160,6 +137,7 @@ NODE
 echo "== dist and migrations =="
 [ -f dist/src/main.js ] && echo "dist/src/main.js: present" || echo "dist/src/main.js: MISSING"
 [ -f dist/src/worker.js ] && echo "dist/src/worker.js: present" || echo "dist/src/worker.js: MISSING"
+[ -f dist/src/import-worker.js ] && echo "dist/src/import-worker.js: present" || echo "dist/src/import-worker.js: MISSING"
 [ -f dist/src/config/database.config.js ] && echo "dist database config: present" || echo "dist database config: MISSING"
 if [ -d dist/src/database/migrations ]; then
   echo "compiled migrations: $(find dist/src/database/migrations -maxdepth 1 -type f -name '*.js' | wc -l | tr -d ' ')"
@@ -167,7 +145,7 @@ else
   echo "compiled migrations: MISSING"
 fi
 
-echo "== pending migrations =="
+echo "== migration status =="
 NODE_ENV=production npm run migration:show:prod || echo "migration show failed"
 
 echo "== local auth endpoint =="

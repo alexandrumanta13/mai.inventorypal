@@ -1,5 +1,21 @@
-import { Controller, Get, Post, Query, Body, Param, Delete, Res } from '@nestjs/common';
+import { GmailScanControl, GmailScanPaused } from '../services/gmail-scan-control.service';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Logger,
+  Optional,
+  Param,
+  Post,
+  Query,
+  Res,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectQueue } from '@nestjs/bullmq';
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { Queue } from 'bullmq';
 import { FastifyReply } from 'fastify';
 import { GmailService } from '../services/gmail.service';
@@ -9,49 +25,108 @@ import { Public } from '../../auth/decorators/public.decorator';
 
 @Controller('gmail')
 export class GmailController {
+  private readonly logger = new Logger(GmailController.name);
+  private readonly oauthStateMaxAgeMs = 15 * 60 * 1000;
+
   constructor(
     private readonly gmailService: GmailService,
+    private readonly scanControl: GmailScanControl,
     private readonly scanProgressService: ScanProgressService,
     @InjectQueue('gmail-scan') private readonly gmailScanQueue: Queue<GmailScanJobData>,
+    @Optional() private readonly configService?: ConfigService,
   ) {}
 
   private isValidDateInput(value?: string): boolean {
     return !value || !Number.isNaN(new Date(value).getTime());
   }
 
+  private getOAuthStateSecret(): string {
+    const secret = this.configService?.get<string>('JWT_SECRET') || process.env.JWT_SECRET;
+    if (!secret) {
+      throw new ServiceUnavailableException('OAuth state signing secret is not configured');
+    }
+    return secret;
+  }
+
+  private createOAuthState(): string {
+    const payload = `${Date.now()}.${randomBytes(16).toString('hex')}`;
+    const signature = createHmac('sha256', this.getOAuthStateSecret())
+      .update(payload)
+      .digest('hex');
+    return `${payload}.${signature}`;
+  }
+
+  private verifyOAuthState(state?: string): void {
+    if (!state) {
+      throw new UnauthorizedException('Missing OAuth state parameter');
+    }
+
+    const parts = state.split('.');
+    if (parts.length !== 3) {
+      throw new UnauthorizedException('Invalid OAuth state parameter');
+    }
+
+    const [timestampRaw, nonce, providedSignature] = parts;
+    const timestamp = Number(timestampRaw);
+    if (!Number.isFinite(timestamp) || !nonce || !providedSignature) {
+      throw new UnauthorizedException('Invalid OAuth state parameter');
+    }
+
+    const ageMs = Date.now() - timestamp;
+    if (ageMs < 0 || ageMs > this.oauthStateMaxAgeMs) {
+      throw new UnauthorizedException('Expired OAuth state parameter');
+    }
+
+    const expectedSignature = createHmac('sha256', this.getOAuthStateSecret())
+      .update(`${timestampRaw}.${nonce}`)
+      .digest('hex');
+    const left = Buffer.from(providedSignature);
+    const right = Buffer.from(expectedSignature);
+    if (left.length !== right.length || !timingSafeEqual(left, right)) {
+      throw new UnauthorizedException('Invalid OAuth state signature');
+    }
+  }
+
   /**
-   * Get OAuth2 authorization URL
+   * Get OAuth2 authorization URL (JWT-protected)
    */
-  @Public()
   @Get('auth-url')
   getAuthUrl() {
+    const state = this.createOAuthState();
     return {
-      authUrl: this.gmailService.getAuthUrl(),
+      authUrl: this.gmailService.getAuthUrl(state),
       message: 'Visit this URL to authorize Gmail access',
     };
   }
 
   /**
-   * OAuth2 callback endpoint
+   * OAuth2 callback endpoint (validated via signed HMAC state; never leaks refresh token)
    */
   @Public()
   @Get('oauth2callback')
-  async oauth2Callback(@Query('code') code: string) {
+  async oauth2Callback(@Query('code') code: string, @Query('state') state?: string) {
     if (!code) {
       return {
         error: 'Authorization code not provided',
       };
     }
 
+    this.verifyOAuthState(state);
+
     try {
       const tokens = await this.gmailService.getTokenFromCode(code);
+      const hasRefreshToken = Boolean(tokens?.refresh_token);
+      this.logger.log(`Gmail OAuth2 callback succeeded (refreshTokenReceived=${hasRefreshToken})`);
 
       return {
-        message: 'Authorization successful',
-        refreshToken: tokens.refresh_token,
-        instructions: `Add this to your .env file:\nGMAIL_REFRESH_TOKEN=${tokens.refresh_token}`,
+        message: 'Authorization successful. Gmail credentials updated in memory for this session.',
+        hasRefreshToken,
       };
     } catch (error) {
+      if (error instanceof GmailScanPaused) {
+        throw new ServiceUnavailableException({ error: 'Gmail scans paused', details: error.message,
+          nextResumeAt: error.message.includes('manually paused') ? null : new Date(error.resumeAt).toISOString() });
+      }
       return {
         error: 'Failed to exchange authorization code',
         details: error.message,
@@ -60,9 +135,8 @@ export class GmailController {
   }
 
   /**
-   * Get OAuth2 configuration status
+   * Get OAuth2 configuration status (JWT-protected)
    */
-  @Public()
   @Get('status')
   getStatus() {
     const status = this.gmailService.getOAuthStatus();
@@ -76,10 +150,19 @@ export class GmailController {
   }
 
   /**
-   * Server-Sent Events endpoint for real-time scan progress
-   * Streams progress updates to frontend every 500ms
+   * Authenticated JSON snapshot of scan progress for dashboard polling
    */
-  @Public()
+  @Get('scan/progress-snapshot')
+  getScanProgressSnapshot() {
+    return {
+      ...this.scanProgressService.getProgress(),
+      percentage: this.scanProgressService.getPercentage(),
+    };
+  }
+
+  /**
+   * Server-Sent Events endpoint for real-time scan progress (JWT-protected)
+   */
   @Get('scan/progress')
   async streamScanProgress(@Res({ passthrough: false }) reply: FastifyReply) {
     reply.raw.writeHead(200, {
@@ -154,6 +237,10 @@ export class GmailController {
         result,
       };
     } catch (error) {
+      if (error instanceof GmailScanPaused) {
+        throw new ServiceUnavailableException({ error: 'Gmail scans paused', details: error.message,
+          nextResumeAt: error.message.includes('manually paused') ? null : new Date(error.resumeAt).toISOString() });
+      }
       return {
         error: 'Gmail scan failed',
         details: error.message,
@@ -193,6 +280,10 @@ export class GmailController {
         result,
       };
     } catch (error) {
+      if (error instanceof GmailScanPaused) {
+        throw new ServiceUnavailableException({ error: 'Gmail scans paused', details: error.message,
+          nextResumeAt: error.message.includes('manually paused') ? null : new Date(error.resumeAt).toISOString() });
+      }
       return {
         error: 'Gmail scan failed',
         details: error.message,
@@ -235,6 +326,10 @@ export class GmailController {
         result,
       };
     } catch (error) {
+      if (error instanceof GmailScanPaused) {
+        throw new ServiceUnavailableException({ error: 'Gmail scans paused', details: error.message,
+          nextResumeAt: error.message.includes('manually paused') ? null : new Date(error.resumeAt).toISOString() });
+      }
       return {
         error: 'Gmail order scan failed',
         details: error.message,
@@ -275,6 +370,10 @@ export class GmailController {
         result,
       };
     } catch (error) {
+      if (error instanceof GmailScanPaused) {
+        throw new ServiceUnavailableException({ error: 'Gmail scans paused', details: error.message,
+          nextResumeAt: error.message.includes('manually paused') ? null : new Date(error.resumeAt).toISOString() });
+      }
       return {
         error: 'Gmail abuse scan failed',
         details: error.message,
@@ -322,6 +421,7 @@ export class GmailController {
 
       const startTime = Date.now();
 
+      await this.scanControl.assertAllowed();
       this.scanProgressService.startScan(maxResults);
 
       const result = await this.gmailService.scanGmailSmart({
@@ -345,6 +445,11 @@ export class GmailController {
         },
       };
     } catch (error) {
+      this.scanProgressService.reset();
+      if (error instanceof GmailScanPaused) {
+        throw new ServiceUnavailableException({ error: 'Gmail scans paused', details: error.message,
+          nextResumeAt: error.message.includes('manually paused') ? null : new Date(error.resumeAt).toISOString() });
+      }
       return {
         error: 'Full Gmail scan failed',
         details: error.message,
@@ -355,6 +460,11 @@ export class GmailController {
   /**
    * Get statistics about Gmail-scanned emails
    */
+  @Get('scan/control')
+  getScanControl() {
+    return this.scanControl.status();
+  }
+
   @Get('scan/stats')
   async getGmailStats() {
     try {
@@ -365,6 +475,10 @@ export class GmailController {
         stats,
       };
     } catch (error) {
+      if (error instanceof GmailScanPaused) {
+        throw new ServiceUnavailableException({ error: 'Gmail scans paused', details: error.message,
+          nextResumeAt: error.message.includes('manually paused') ? null : new Date(error.resumeAt).toISOString() });
+      }
       return {
         error: 'Failed to get Gmail scan statistics',
         details: error.message,
@@ -447,6 +561,10 @@ export class GmailController {
         instructions: `Use GET /api/gmail/scan/queue/status/${job.id} to check progress`,
       };
     } catch (error) {
+      if (error instanceof GmailScanPaused) {
+        throw new ServiceUnavailableException({ error: 'Gmail scans paused', details: error.message,
+          nextResumeAt: error.message.includes('manually paused') ? null : new Date(error.resumeAt).toISOString() });
+      }
       return {
         error: 'Failed to start scan job',
         details: error.message,
@@ -484,6 +602,10 @@ export class GmailController {
         failedReason: job.failedReason,
       };
     } catch (error) {
+      if (error instanceof GmailScanPaused) {
+        throw new ServiceUnavailableException({ error: 'Gmail scans paused', details: error.message,
+          nextResumeAt: error.message.includes('manually paused') ? null : new Date(error.resumeAt).toISOString() });
+      }
       return {
         error: 'Failed to get job status',
         details: error.message,
@@ -519,6 +641,10 @@ export class GmailController {
         })),
       };
     } catch (error) {
+      if (error instanceof GmailScanPaused) {
+        throw new ServiceUnavailableException({ error: 'Gmail scans paused', details: error.message,
+          nextResumeAt: error.message.includes('manually paused') ? null : new Date(error.resumeAt).toISOString() });
+      }
       return {
         error: 'Failed to get jobs',
         details: error.message,
@@ -552,6 +678,10 @@ export class GmailController {
         previousState: state,
       };
     } catch (error) {
+      if (error instanceof GmailScanPaused) {
+        throw new ServiceUnavailableException({ error: 'Gmail scans paused', details: error.message,
+          nextResumeAt: error.message.includes('manually paused') ? null : new Date(error.resumeAt).toISOString() });
+      }
       return {
         error: 'Failed to remove job',
         details: error.message,
@@ -601,6 +731,10 @@ export class GmailController {
         samples,
       };
     } catch (error) {
+      if (error instanceof GmailScanPaused) {
+        throw new ServiceUnavailableException({ error: 'Gmail scans paused', details: error.message,
+          nextResumeAt: error.message.includes('manually paused') ? null : new Date(error.resumeAt).toISOString() });
+      }
       return {
         error: 'Failed to retrieve sample emails',
         details: error.message,

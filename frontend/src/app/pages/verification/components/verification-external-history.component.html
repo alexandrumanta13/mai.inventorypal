@@ -1,0 +1,59 @@
+<div class="verification-batch-audit" *ngIf="batches.length > 0">
+  <div class="verification-batch-audit__header">
+    <h3>ZeroBounce audit</h3>
+    <button class="ui-button ui-button--sm" type="button" (click)="refreshRequested.emit()" [disabled]="loading">Refresh audit</button>
+  </div>
+
+  <details class="verification-batch-audit__item" *ngFor="let batch of batches">
+    <summary class="verification-batch-audit__title">
+      <div>
+        <strong>#{{ batch.id }} {{ batchTitle(batch) }}</strong>
+        <small>{{ formatLabel(batch.sourceSegment) }} · {{ batch.createdAt | date:'short' }}</small>
+      </div>
+      <span class="ui-badge" [ngClass]="batchStatusClass(batch)">
+        {{ batchStatusLabel(batch) }}
+      </span>
+    </summary>
+
+    <div class="ui-stats">
+      <div><span>Submitted</span><strong>{{ batch.submittedRecords | number }}</strong></div>
+      <div><span>Processed</span><strong>{{ batch.processedRecords | number }}</strong></div>
+      <div><span>Valid</span><strong>{{ batch.validCount | number }}</strong></div>
+      <div><span>Invalid</span><strong>{{ batch.invalidCount | number }}</strong></div>
+      <div><span>Unknown</span><strong>{{ batch.unknownCount | number }}</strong></div>
+      <div>
+        <span>Credits before</span>
+        <strong>{{ batch.metadata.creditsBefore === null || batch.metadata.creditsBefore === undefined ? '-' : (batch.metadata.creditsBefore | number) }}</strong>
+      </div>
+    </div>
+
+    <div class="verification-batch-audit__status" *ngIf="statusRows(batch).length">
+      <span *ngFor="let row of statusRows(batch)">{{ formatLabel(row.key) }} {{ row.count | number }}</span>
+    </div>
+
+    <div class="verification-batch-audit__error" *ngIf="batch.errorMessage || batch.metadata.error">
+      {{ batch.errorMessage || batch.metadata.error }}
+    </div>
+
+    <div class="verification-batch-audit__tables">
+      <section>
+        <h4>Submitted rows</h4>
+        <div class="verification-batch-audit__row verification-batch-audit__row--head"><span>Email</span><span>Source</span></div>
+        <div class="verification-batch-audit__row" *ngFor="let row of batch.submittedRows.slice(0, 10)">
+          <strong>{{ row.email }}</strong><span>{{ row.source || row.sendEligibility || '-' }}</span>
+        </div>
+      </section>
+
+      <section *ngIf="batch.providerResponseRows.length > 0">
+        <h4>Provider response</h4>
+        <div class="verification-batch-audit__row verification-batch-audit__row--head"><span>Email</span><span>Status</span></div>
+        <div class="verification-batch-audit__row" *ngFor="let row of batch.providerResponseRows.slice(0, 10)">
+          <strong>{{ providerEmail(row) }}</strong>
+          <span>{{ formatLabel(row.status || 'unknown') }}<ng-container *ngIf="row.sub_status"> · {{ formatLabel(row.sub_status) }}</ng-container></span>
+        </div>
+      </section>
+    </div>
+  </details>
+</div>
+
+<div class="ui-empty" *ngIf="batches.length === 0">No ZeroBounce batches stored yet.</div>

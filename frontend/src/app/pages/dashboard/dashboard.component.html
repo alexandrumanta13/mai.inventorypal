@@ -1,7 +1,6 @@
 <section class="ui-page dashboard-page">
   <header class="ui-hero">
     <div>
-      <span class="ui-kicker">Operations cockpit</span>
       <h1 class="ui-title">Dashboard</h1>
       <p class="ui-subtitle">
         A single view for list quality, verification queues, import activity and Gmail readiness.
@@ -32,7 +31,7 @@
   </header>
 
   @if (errorMessage) {
-    <div class="ui-error" role="alert">{{ errorMessage }}</div>
+    <div class="ui-notice ui-notice--error" role="alert">{{ errorMessage }}</div>
   }
 
   @if (loading) {
@@ -50,19 +49,19 @@
         <div class="ui-metric__meta">All imported records</div>
       </article>
 
-      <article class="ui-card ui-metric ui-metric--success">
+      <article class="ui-card ui-metric">
         <div class="ui-metric__label">Valid</div>
         <div class="ui-metric__value">{{ getStatusCount('valid') | number }}</div>
         <div class="ui-metric__meta">{{ getStatusPercentage('valid') }}% of list</div>
       </article>
 
-      <article class="ui-card ui-metric ui-metric--warning">
+      <article class="ui-card ui-metric">
         <div class="ui-metric__label">Pending review</div>
         <div class="ui-metric__value">{{ getStatusCount('pending') | number }}</div>
         <div class="ui-metric__meta">{{ getStatusPercentage('pending') }}% waiting</div>
       </article>
 
-      <article class="ui-card ui-metric ui-metric--danger">
+      <article class="ui-card ui-metric">
         <div class="ui-metric__label">Do not send</div>
         <div class="ui-metric__value">
           {{ getStatusCount('invalid') + getStatusCount('disposable') + getStatusCount('unsubscribed') | number }}

@@ -1,5 +1,5 @@
 const VALID_NODE_ENVS = ['development', 'production', 'test'] as const;
-const VALID_PROCESS_ROLES = ['api', 'worker', 'all'] as const;
+const VALID_PROCESS_ROLES = ['api', 'worker', 'import-worker', 'all'] as const;
 
 type NodeEnv = (typeof VALID_NODE_ENVS)[number];
 type ProcessRole = (typeof VALID_PROCESS_ROLES)[number];
@@ -92,9 +92,31 @@ export function validateEnv(config: Record<string, unknown>): Record<string, unk
   validateInteger(config, 'BULLMQ_CONCURRENCY', errors, { min: 1 });
   validateInteger(config, 'BULLMQ_RATE_LIMIT_MAX', errors, { min: 1 });
   validateInteger(config, 'BULLMQ_RATE_LIMIT_DURATION', errors, { min: 1 });
+  validateInteger(config, 'MARKETING_CONSENT_WEBHOOK_MAX_SKEW_SECONDS', errors, { min: 30 });
   validateBoolean(config, 'DB_LOGGING', errors);
   validateBoolean(config, 'DB_SYNCHRONIZE', errors);
   validateBoolean(config, 'ALLOW_PUBLIC_REGISTRATION', errors);
+  validateBoolean(config, 'MARKETING_SES_SEND_ENABLED', errors);
+  validateBoolean(config, 'INVENTORYPAL_CONSENT_IMPORT_ENABLED', errors);
+  validateBoolean(config, 'GMAIL_SCHEDULED_SCANS_ENABLED', errors);
+  validateInteger(config, 'INVENTORYPAL_WEBHOOK_IMPORT_DAYS_BACK', errors, { min: 1 });
+  validateInteger(config, 'INVENTORYPAL_WEBHOOK_COALESCE_DELAY_MS', errors, { min: 0 });
+  const shopSecrets = getString(config, 'MARKETING_CONSENT_SHOP_SECRETS');
+  if (shopSecrets) {
+    try {
+      const parsed = JSON.parse(shopSecrets);
+      if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') {
+        errors.push('MARKETING_CONSENT_SHOP_SECRETS must be a JSON object');
+      } else if (Object.values(parsed).some((secret) => typeof secret !== 'string' || secret.length < 32)) {
+        errors.push('MARKETING_CONSENT_SHOP_SECRETS values must contain at least 32 characters');
+      }
+    } catch {
+      errors.push('MARKETING_CONSENT_SHOP_SECRETS must be valid JSON');
+    }
+  }
+  if (getString(config, 'MARKETING_SES_SEND_ENABLED') === 'true') {
+    errors.push('MARKETING_SES_SEND_ENABLED cannot be true while the SES adapter is send-disabled');
+  }
 
   if (errors.length > 0) {
     throw new Error(`Invalid environment configuration:\n- ${errors.join('\n- ')}`);

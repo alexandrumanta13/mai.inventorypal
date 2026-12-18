@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 import { resolveMx, MxRecord } from 'dns';
@@ -27,7 +27,7 @@ export interface DnsValidationResult {
  * Cache: 24 hours per domain
  */
 @Injectable()
-export class DnsValidator implements OnModuleInit {
+export class DnsValidator implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DnsValidator.name);
   private readonly CACHE_TTL = 24 * 60 * 60; // 24 hours in seconds
   private cachePrefix = 'dns:mx:';
@@ -39,7 +39,7 @@ export class DnsValidator implements OnModuleInit {
     const redisUsername = this.configService.get<string>('redis.username');
     this.cachePrefix = redisUsername ? `${redisUsername}:dns:mx:` : 'dns:mx:';
 
-    // Initialize Redis client
+    // Initialize Redis client with error handler and capped retry strategy
     this.redis = new Redis({
       host: this.configService.get('redis.host'),
       port: this.configService.get('redis.port'),
@@ -47,7 +47,19 @@ export class DnsValidator implements OnModuleInit {
       password: this.configService.get('redis.password'),
       db: this.configService.get('redis.db'),
       keyPrefix: '',
+      retryStrategy: (times) => Math.min(times * 200, 2000),
     });
+    this.redis.on('error', (error) => {
+      this.logger.warn(`DNS cache Redis connection error: ${error.message}`);
+    });
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    if (this.redis) {
+      await this.redis.quit().catch(() => {
+        this.redis.disconnect();
+      });
+    }
   }
 
   /**
@@ -230,12 +242,21 @@ export class DnsValidator implements OnModuleInit {
     domains: string[];
   }> {
     const pattern = `${this.cachePrefix}*`;
-    const keys = await this.redis.keys(pattern);
+    const keys: string[] = [];
+    let cursor = '0';
 
-    const domains = keys.map((key) => key.replace(this.cachePrefix, ''));
+    do {
+      const [nextCursor, batch] = await this.redis.scan(cursor, 'MATCH', pattern, 'COUNT', 200);
+      cursor = nextCursor;
+      if (batch?.length) {
+        keys.push(...batch);
+      }
+    } while (cursor !== '0');
+
+    const domains = Array.from(new Set(keys.map((key) => key.replace(this.cachePrefix, ''))));
 
     return {
-      totalKeys: keys.length,
+      totalKeys: domains.length,
       domains,
     };
   }

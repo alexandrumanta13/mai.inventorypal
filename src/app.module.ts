@@ -15,6 +15,7 @@ import { CustomersModule } from './modules/customers/customers.module';
 import { GmailModule } from './modules/gmail/gmail.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
+import { MarketingModule } from './modules/marketing/marketing.module';
 
 @Module({
   imports: [
@@ -45,13 +46,6 @@ import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
         const port = configService.get('redis.port');
         const db = configService.get('redis.db');
 
-        console.log('[BULL CONFIG] Creating Redis connection with:');
-        console.log('  username:', username);
-        console.log('  password:', password ? '***SET***' : 'NOT SET');
-        console.log('  host:', host);
-        console.log('  port:', port);
-        console.log('  db:', db);
-
         return {
           connection: {
             host,
@@ -63,14 +57,8 @@ import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
             db,
             // Connection settings
             lazyConnect: false,
-            // Retry strategy for failed connections
-            retryStrategy: (times) => {
-              if (times > 3) {
-                console.error('[BULL] Redis connection failed after 3 attempts');
-                return null;
-              }
-              return Math.min(times * 200, 2000);
-            },
+            // Keep reconnecting after Redis restarts, with a capped delay.
+            retryStrategy: (times) => Math.min(times * 200, 2000),
           },
           prefix: username ? `${username}:bull` : 'bull',
         };
@@ -88,6 +76,7 @@ import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
     DomainsModule,
     CustomersModule,
     GmailModule,
+    MarketingModule,
     // AnalyticsModule,
   ],
   controllers: [],

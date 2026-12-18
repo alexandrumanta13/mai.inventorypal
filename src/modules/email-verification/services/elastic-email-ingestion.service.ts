@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
+import { timingSafeEqual } from 'crypto';
 import { Repository } from 'typeorm';
 import { Email } from '@modules/emails/entities/email.entity';
 import { SendEligibilityService } from '@modules/emails/services/send-eligibility.service';
@@ -274,7 +275,17 @@ export class ElasticEmailIngestionService {
     }
 
     const normalizedSecret = Array.isArray(providedSecret) ? providedSecret[0] : providedSecret;
-    return normalizedSecret === expectedSecret;
+    if (typeof normalizedSecret !== 'string' || !normalizedSecret) {
+      return false;
+    }
+
+    const leftBuffer = Buffer.from(normalizedSecret);
+    const rightBuffer = Buffer.from(expectedSecret);
+    if (leftBuffer.length !== rightBuffer.length) {
+      return false;
+    }
+
+    return timingSafeEqual(leftBuffer, rightBuffer);
   }
 
   async getSuppressionOverview(): Promise<SuppressionOverview> {

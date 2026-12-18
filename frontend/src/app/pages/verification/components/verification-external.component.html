@@ -1,0 +1,353 @@
+<div class="verification-external">
+  <div class="ui-notice ui-notice--error" role="alert" *ngIf="errorMessage">{{ errorMessage }}</div>
+  <div class="ui-notice" role="status" *ngIf="actionMessage">{{ actionMessage }}</div>
+  <article class="ui-card verification-zerobounce">
+  <div class="ui-card__header">
+    <div>
+      <h2 class="ui-card__title">ZeroBounce API</h2>
+      <p class="ui-card__subtitle">Credit-based validation batches with stored submitted rows and responses</p>
+    </div>
+    <div class="verification-card-actions">
+      <button class="ui-button ui-button--sm" type="button" (click)="toggleManualExternalFlow()">
+        {{ showManualExternalFlow ? 'Hide CSV fallback' : 'CSV fallback' }}
+      </button>
+      <span
+        class="ui-badge"
+        [class.ui-badge--success]="zeroBounceCredits.configured && zeroBounceCredits.validKey !== false"
+        [class.ui-badge--pending]="!zeroBounceCredits.configured || zeroBounceCredits.validKey === false"
+      >
+        {{ zeroBounceCredits.configured ? (zeroBounceCredits.credits === null ? 'Configured' : ((zeroBounceCredits.credits | number) + ' credits')) : 'Needs API key' }}
+      </span>
+    </div>
+  </div>
+
+  <div class="ui-card__body">
+    <div class="ui-tabs" role="tablist" aria-label="ZeroBounce workspace">
+      <button type="button" role="tab" [class.is-active]="externalPane === 'queue'" (click)="setExternalPane('queue')">
+        Validation queue
+      </button>
+      <button type="button" role="tab" [class.is-active]="externalPane === 'history'" (click)="setExternalPane('history')">
+        Batch history
+      </button>
+    </div>
+
+    <ng-container *ngIf="externalPane === 'queue'">
+    <div class="verification-zerobounce__controls">
+      <label class="ui-field">
+        <span class="ui-label">Segment</span>
+        <select class="ui-select" [(ngModel)]="zeroBounceSegment" (change)="onZeroBounceSegmentChange()">
+          <option value="smtp_failed_internal">Internal SMTP failed</option>
+          <option value="typo_resolved">Recovered typo emails</option>
+          <option value="external_review">External review queue</option>
+        </select>
+      </label>
+
+      <label class="ui-field">
+        <span class="ui-label">Search</span>
+        <input
+          class="ui-input"
+          type="search"
+          [(ngModel)]="zeroBounceSearch"
+          (keyup.enter)="searchZeroBounceQueue()"
+          placeholder="Email or source"
+        />
+      </label>
+
+      <label class="ui-field">
+        <span class="ui-label">Rows per page</span>
+        <select class="ui-select" [(ngModel)]="zeroBouncePageSize" (change)="zeroBouncePage = 1; previewZeroBounceSegment()">
+          <option [ngValue]="10">10</option>
+          <option [ngValue]="25">25</option>
+          <option [ngValue]="50">50</option>
+          <option [ngValue]="100">100</option>
+        </select>
+      </label>
+
+      <div class="verification-zerobounce__actions">
+        <button class="ui-button" type="button" (click)="refreshZeroBounceCredits()" [disabled]="zeroBounceLoading !== ''">
+          <span class="ui-spinner ui-spinner--button" *ngIf="zeroBounceLoading === 'credits'" aria-hidden="true"></span>
+          Check credits
+        </button>
+        <button class="ui-button" type="button" (click)="searchZeroBounceQueue()" [disabled]="zeroBounceLoading !== ''">
+          <span class="ui-spinner ui-spinner--button" *ngIf="zeroBounceLoading === 'preview'" aria-hidden="true"></span>
+          Load queue
+        </button>
+        <button
+          class="ui-button"
+          type="button"
+          (click)="selectZeroBouncePilot()"
+          [disabled]="zeroBounceLoading !== '' || (zeroBouncePreview?.rows?.length || 0) < 5"
+        >
+          Select pilot 5
+        </button>
+        <button
+          class="ui-button ui-button--primary"
+          type="button"
+          (click)="runZeroBounceValidation()"
+          [disabled]="zeroBounceLoading !== '' || !canValidateZeroBounceSelection()"
+        >
+          <span class="ui-spinner ui-spinner--button" *ngIf="zeroBounceLoading === 'run'" aria-hidden="true"></span>
+          Validate selected ({{ getZeroBounceSelectedCount() }})
+        </button>
+      </div>
+    </div>
+
+    <div class="ui-stats" *ngIf="zeroBouncePreview">
+      <div>
+        <span>Total queue</span>
+        <strong>{{ zeroBouncePreview.total | number }}</strong>
+      </div>
+      <div>
+        <span>Selected</span>
+        <strong>{{ getZeroBounceSelectedCount() | number }}</strong>
+      </div>
+      <div>
+        <span>Maximum cost</span>
+        <strong>{{ getZeroBounceSelectedCount() | number }} credits</strong>
+      </div>
+      <div>
+        <span>Available</span>
+        <strong>{{ zeroBounceCredits.credits === null ? '-' : ((zeroBounceCredits.credits | number) + ' credits') }}</strong>
+      </div>
+    </div>
+
+    <div class="verification-zerobounce__preview" *ngIf="zeroBouncePreview?.rows?.length">
+      <div class="verification-zerobounce__row verification-zerobounce__row--head">
+        <input
+          type="checkbox"
+          aria-label="Select all emails on this page"
+          [checked]="isZeroBouncePageSelected()"
+          (change)="toggleZeroBouncePage($any($event.target).checked)"
+        />
+        <span>Original</span>
+        <span>Send to ZeroBounce</span>
+        <span>Status</span>
+        <span>Source</span>
+        <span>Action</span>
+      </div>
+      <div class="verification-zerobounce__row" *ngFor="let row of zeroBouncePreview?.rows">
+        <input
+          type="checkbox"
+          [attr.aria-label]="'Select ' + row.email"
+          [checked]="isZeroBounceRowSelected(row.id)"
+          (change)="toggleZeroBounceRow(row.id, $any($event.target).checked)"
+        />
+        <div>
+          <strong>{{ row.originalEmail }}</strong>
+          <small>#{{ row.id }}</small>
+        </div>
+        <div>
+          <strong>{{ row.email }}</strong>
+          <small>{{ row.originalEmail === row.email ? 'Original address' : 'Corrected address' }}</small>
+        </div>
+        <div>
+          <strong>{{ formatMapLabel(row.verificationStatus) }}</strong>
+          <small>{{ row.doNotSendReason || formatMapLabel(row.sendEligibility) }}</small>
+        </div>
+        <span>{{ row.source || row.lastValidationSource || '-' }}</span>
+        <button
+          class="ui-button ui-button--sm"
+          type="button"
+          (click)="excludeZeroBounceRow(row)"
+          [disabled]="zeroBounceLoading !== ''"
+        >
+          <span class="ui-spinner ui-spinner--button" *ngIf="zeroBounceLoading === 'exclude-' + row.id" aria-hidden="true"></span>
+          Exclude
+        </button>
+      </div>
+    </div>
+
+    <div class="verification-zerobounce__selection" *ngIf="getZeroBounceSelectedCount() > 0">
+      <strong>{{ getZeroBounceSelectedCount() }} selected</strong>
+      <span>Only these checked rows can be submitted.</span>
+      <button class="ui-button ui-button--sm" type="button" (click)="clearZeroBounceSelection()">Clear selection</button>
+    </div>
+
+    <div class="ui-empty" *ngIf="zeroBouncePreview && zeroBouncePreview.rows.length === 0">
+      No eligible emails match this filter.
+    </div>
+
+    <div class="verification-zerobounce__pager" *ngIf="zeroBouncePreview">
+      <button class="ui-button ui-button--sm" type="button" (click)="moveZeroBouncePage(-1)" [disabled]="zeroBouncePage <= 1 || zeroBounceLoading !== ''">
+        Previous
+      </button>
+      <span>{{ getZeroBouncePageLabel() }}</span>
+      <button class="ui-button ui-button--sm" type="button" (click)="moveZeroBouncePage(1)" [disabled]="zeroBouncePage >= getZeroBounceTotalPages() || zeroBounceLoading !== ''">
+        Next
+      </button>
+    </div>
+
+    <div class="verification-breakdown verification-zerobounce__breakdown" *ngIf="getZeroBounceStatusRows().length">
+      <div *ngFor="let row of getZeroBounceStatusRows()">
+        <span>{{ formatMapLabel(row.key) }}</span>
+        <strong>{{ row.count | number }}</strong>
+      </div>
+    </div>
+    </ng-container>
+
+    <app-verification-external-history
+      *ngIf="externalPane === 'history'"
+      [batches]="externalBatchAudit"
+      [loading]="zeroBounceLoading !== ''"
+      (refreshRequested)="refreshExternalValidationAudit()"
+    ></app-verification-external-history>
+  </div>
+</article>
+
+  <article class="ui-card verification-recovery-export" *ngIf="showManualExternalFlow">
+  <div class="ui-card__header">
+    <div>
+      <h2 class="ui-card__title">Manual CSV fallback</h2>
+      <p class="ui-card__subtitle">Export recovered typo emails and import provider results when API flow is not used</p>
+    </div>
+    <span class="ui-badge ui-badge--pending">External check</span>
+  </div>
+
+  <div class="ui-card__body">
+    <div class="verification-recovery-export__controls">
+      <label class="ui-field">
+        <span class="ui-label">Segment</span>
+        <select class="ui-select" [(ngModel)]="recoveryExportSegment" (change)="onRecoveryExportSegmentChange()">
+          <option value="recovery_all">All approved recovery</option>
+          <option value="recovery_domain_typo">Domain typo recovery</option>
+          <option value="recovery_name_typo">Name typo recovery</option>
+          <option value="recovery_manual_edit">Manual edits</option>
+        </select>
+      </label>
+
+      <label class="ui-field">
+        <span class="ui-label">Batch</span>
+        <input class="ui-input" type="number" min="1" [(ngModel)]="recoveryExportBatch" />
+      </label>
+
+      <label class="ui-field">
+        <span class="ui-label">Rows</span>
+        <input class="ui-input" type="number" min="1" max="1000" [(ngModel)]="recoveryExportLimit" />
+      </label>
+
+      <div class="verification-recovery-export__actions">
+        <button class="ui-button" type="button" (click)="loadRecoveryExportPreview()" [disabled]="recoveryExportLoading || actionLoading !== ''">
+          <span class="ui-spinner ui-spinner--button" *ngIf="recoveryExportLoading" aria-hidden="true"></span>
+          Preview
+        </button>
+        <button class="ui-button ui-button--primary" type="button" (click)="downloadRecoveryExportCsv()" [disabled]="recoveryExportDownloading || actionLoading !== ''">
+          <span class="ui-spinner ui-spinner--button" *ngIf="recoveryExportDownloading" aria-hidden="true"></span>
+          Download CSV
+        </button>
+      </div>
+    </div>
+
+    <div class="ui-stats" *ngIf="recoveryExportPreview">
+      <div>
+        <span>Segment</span>
+        <strong>{{ getRecoveryExportSegmentLabel(recoveryExportPreview.segment) }}</strong>
+      </div>
+      <div>
+        <span>Total</span>
+        <strong>{{ recoveryExportPreview.total | number }}</strong>
+      </div>
+      <div>
+        <span>Batch</span>
+        <strong>{{ recoveryExportPreview.batch }} / {{ recoveryExportPreview.totalBatches || 1 }}</strong>
+      </div>
+      <div>
+        <span>Preview rows</span>
+        <strong>{{ recoveryExportPreview.rows.length | number }}</strong>
+      </div>
+    </div>
+
+    <div class="verification-recovery-export__preview" *ngIf="recoveryExportPreview?.rows?.length">
+      <div class="verification-recovery-export__row verification-recovery-export__row--head">
+        <span>Email</span>
+        <span>Original</span>
+        <span>Reason</span>
+        <span>Eligibility</span>
+      </div>
+      <div class="verification-recovery-export__row" *ngFor="let row of recoveryExportPreview?.rows?.slice(0, 12)">
+        <div>
+          <strong>{{ row.email }}</strong>
+          <small>{{ row.exportDomain }}</small>
+        </div>
+        <div>
+          <strong>{{ row.originalEmail }}</strong>
+          <small>Email #{{ row.emailId }}</small>
+        </div>
+        <div>
+          <strong>{{ formatMapLabel(row.recoveryReason || row.segment) }}</strong>
+          <small>{{ row.recoveryConfidence || row.recoverySource || '-' }}</small>
+        </div>
+        <div>
+          <strong>{{ formatMapLabel(row.sendEligibility || row.verificationStatus) }}</strong>
+          <small>{{ row.doNotSendReason || row.verificationStatus }}</small>
+        </div>
+      </div>
+    </div>
+
+    <div class="verification-external-import">
+      <div class="verification-external-import__header">
+        <div>
+          <h3>External result import</h3>
+          <p>Paste the checked CSV result, preview it, then apply status changes.</p>
+        </div>
+      </div>
+
+      <div class="verification-external-import__controls">
+        <label class="ui-field">
+          <span class="ui-label">Provider</span>
+          <select class="ui-select" [(ngModel)]="externalImportProvider">
+            <option value="zerobounce">ZeroBounce</option>
+            <option value="neverbounce">NeverBounce</option>
+          </select>
+        </label>
+
+        <label class="ui-field verification-external-import__csv">
+          <span class="ui-label">Result CSV</span>
+          <textarea
+            class="ui-textarea"
+            rows="8"
+            [(ngModel)]="externalImportCsv"
+            placeholder="email,status&#10;client@gmail.com,valid"
+          ></textarea>
+        </label>
+
+        <div class="verification-recovery-export__actions">
+          <button class="ui-button" type="button" (click)="previewExternalResultImport()" [disabled]="externalImportLoading">
+            <span class="ui-spinner ui-spinner--button" *ngIf="externalImportLoading" aria-hidden="true"></span>
+            Preview import
+          </button>
+          <button class="ui-button ui-button--primary" type="button" (click)="applyExternalResultImport()" [disabled]="externalImportLoading || !externalImportPreview">
+            Apply import
+          </button>
+        </div>
+      </div>
+
+      <div class="ui-stats" *ngIf="externalImportPreview">
+        <div>
+          <span>Matched</span>
+          <strong>{{ externalImportPreview.matched | number }}</strong>
+        </div>
+        <div>
+          <span>Missing</span>
+          <strong>{{ externalImportPreview.missing | number }}</strong>
+        </div>
+        <div>
+          <span>Updated</span>
+          <strong>{{ externalImportPreview.updated | number }}</strong>
+        </div>
+        <div>
+          <span>Mode</span>
+          <strong>{{ externalImportPreview.dryRun ? 'Preview' : 'Applied' }}</strong>
+        </div>
+      </div>
+
+      <div class="verification-breakdown verification-external-import__breakdown" *ngIf="getExternalImportStatusRows().length">
+        <div *ngFor="let row of getExternalImportStatusRows()">
+          <span>{{ formatMapLabel(row.key) }}</span>
+          <strong>{{ row.count | number }}</strong>
+        </div>
+      </div>
+    </div>
+  </div>
+</article>
+
+</div>

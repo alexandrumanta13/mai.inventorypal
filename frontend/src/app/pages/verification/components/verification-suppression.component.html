@@ -1,0 +1,69 @@
+<article class="ui-card suppression-panel">
+  <div class="ui-card__header">
+    <div>
+      <h2 class="ui-card__title">Suppression & delivery signals</h2>
+      <p class="ui-card__subtitle">Do-not-send state from Gmail, Elastic Email and manual quality decisions</p>
+    </div>
+    <span class="ui-badge" [ngClass]="suppression.totals.elasticDoNotSendRows > 0 ? 'ui-badge--pending' : 'ui-badge--info'">
+      Elastic {{ suppression.totals.elasticDoNotSendRows | number }}
+    </span>
+  </div>
+
+  <div class="ui-card__body">
+    <div class="ui-stats">
+      <div><span>Do not send</span><strong>{{ suppression.totals.doNotSend | number }}</strong><small>{{ elasticShare() }}% Elastic source</small></div>
+      <div><span>Elastic suppression</span><strong>{{ suppression.totals.elasticSuppressionRows | number }}</strong><small>Created from unknown negative events</small></div>
+      <div><span>Bounce after unsubscribe</span><strong>{{ suppression.totals.bounceAfterUnsubscribe | number }}</strong><small>Winback blocked by deliverability</small></div>
+      <div><span>Gmail signals</span><strong>{{ gmailSignalTotal() | number }}</strong><small>Bounce, unsubscribe and abuse</small></div>
+      <div><span>Elastic events</span><strong>{{ suppression.totals.elasticEvents | number }}</strong><small>Provider evidence stored</small></div>
+    </div>
+
+    <div class="ui-tabs" role="tablist" aria-label="Suppression details">
+      <button type="button" [class.is-active]="activePane === 'reasons'" (click)="activePane = 'reasons'">Reasons</button>
+      <button type="button" [class.is-active]="activePane === 'sources'" (click)="activePane = 'sources'">Sources</button>
+      <button type="button" [class.is-active]="activePane === 'signals'" (click)="activePane = 'signals'">Provider signals</button>
+    </div>
+
+    <section class="suppression-section" *ngIf="activePane === 'reasons'">
+      <h3>Do-not-send reasons</h3>
+      <div class="suppression-breakdown" *ngIf="reasonRows.length">
+        <div *ngFor="let row of reasonRows"><span>{{ label(row.key) }}</span><strong>{{ row.count | number }}</strong></div>
+      </div>
+      <div class="ui-empty" *ngIf="!reasonRows.length">No suppression reasons yet.</div>
+    </section>
+
+    <section class="suppression-section" *ngIf="activePane === 'sources'">
+      <h3>Validation sources</h3>
+      <div class="suppression-breakdown" *ngIf="sourceRows.length">
+        <div *ngFor="let row of sourceRows"><span>{{ label(row.key) }}</span><strong>{{ row.count | number }}</strong></div>
+      </div>
+      <div class="ui-empty" *ngIf="!sourceRows.length">No source data yet.</div>
+    </section>
+
+    <div class="suppression-signals" *ngIf="activePane === 'signals'">
+      <section class="suppression-section">
+        <h3>Elastic statuses</h3>
+        <div class="suppression-breakdown" *ngIf="elasticRows.length">
+          <div *ngFor="let row of elasticRows"><span>{{ label(row.key) }}</span><strong>{{ row.count | number }}</strong></div>
+        </div>
+        <div class="ui-empty" *ngIf="!elasticRows.length">No Elastic events loaded.</div>
+      </section>
+      <section class="suppression-section">
+        <h3>Gmail categories</h3>
+        <div class="suppression-breakdown" *ngIf="gmailRows.length">
+          <div *ngFor="let row of gmailRows"><span>{{ label(row.key) }}</span><strong>{{ row.count | number }}</strong></div>
+        </div>
+        <div class="ui-empty" *ngIf="!gmailRows.length">No Gmail suppression signals.</div>
+      </section>
+    </div>
+  </div>
+</article>
+
+<article class="ui-card status-panel">
+  <div class="ui-card__header">
+    <div><h2 class="ui-card__title">Status map</h2><p class="ui-card__subtitle">Current verification distribution</p></div>
+  </div>
+  <div class="ui-card__body status-grid">
+    <div *ngFor="let status of statuses"><span>{{ status }}</span><strong>{{ statusCount(status) | number }}</strong></div>
+  </div>
+</article>

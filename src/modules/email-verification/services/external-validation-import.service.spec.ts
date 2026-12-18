@@ -19,6 +19,8 @@ describe('ExternalValidationImportService', () => {
   let eventRepository: {
     create: jest.Mock;
     save: jest.Mock;
+    findOne: jest.Mock;
+    update: jest.Mock;
   };
   let service: ExternalValidationImportService;
 
@@ -35,6 +37,8 @@ describe('ExternalValidationImportService', () => {
     eventRepository = {
       create: jest.fn((row) => row),
       save: jest.fn().mockResolvedValue({ id: 88 }),
+      findOne: jest.fn().mockResolvedValue(null),
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
     };
 
     service = new ExternalValidationImportService(

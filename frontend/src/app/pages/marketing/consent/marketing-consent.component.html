@@ -1,0 +1,233 @@
+<section class="consent-page">
+  <header class="ui-hero">
+    <div>
+      <h1 class="ui-title">Consent & customer recovery</h1>
+      <p class="ui-subtitle">Permission evidence and order-confirmed customer transitions.</p>
+    </div>
+    <button class="ui-button consent-page__refresh" type="button" (click)="refreshAll()" [disabled]="summaryLoading || tableLoading">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M20 11a8.1 8.1 0 0 0-15.5-2M4 4v5h5"></path>
+        <path d="M4 13a8.1 8.1 0 0 0 15.5 2M20 20v-5h-5"></path>
+      </svg>
+      Refresh
+    </button>
+  </header>
+
+  @if (errorMessage) {
+    <div class="ui-notice ui-notice--error" role="alert">{{ errorMessage }}</div>
+  }
+
+  <section class="ui-stats" aria-label="Consent and recovery totals">
+    <div>
+      <span>Known emails</span>
+      <strong>{{ consentSummary.totalEmails | number }}</strong>
+      <small>All retained addresses</small>
+    </div>
+    <div>
+      <span>Permission evidence</span>
+      <strong>{{ consentSummary.marked | number }}</strong>
+      <small>Current ledger projections</small>
+    </div>
+    <div>
+      <span>Allowed basis</span>
+      <strong>{{ (stateCount('consented') + stateCount('existing_customer_basis')) | number }}</strong>
+      <small>Consent or customer basis</small>
+    </div>
+    <div>
+      <span>No decision</span>
+      <strong>{{ consentSummary.unmarked | number }}</strong>
+      <small>No evidence recorded yet</small>
+    </div>
+    <div>
+      <span>Recovered customers</span>
+      <strong>{{ recoverySummary.total | number }}</strong>
+      <small>{{ recoverySummary.last30Days | number }} in the last 30 days</small>
+    </div>
+  </section>
+
+  <nav class="ui-tabs" aria-label="Consent workspace views">
+    <button type="button" [class.is-active]="activeView === 'consent'" (click)="selectView('consent')">
+      <span>Permission ledger</span>
+      <strong>{{ consentSummary.marked | number }}</strong>
+    </button>
+    <button type="button" [class.is-active]="activeView === 'recoveries'" (click)="selectView('recoveries')">
+      <span>Recovered customers</span>
+      <strong>{{ recoverySummary.total | number }}</strong>
+    </button>
+  </nav>
+
+  @if (activeView === 'consent') {
+    <section class="consent-page__workspace">
+      <div class="consent-page__toolbar">
+        <label class="consent-page__search">
+          <span>Email</span>
+          <input class="ui-input" type="search" [(ngModel)]="consentSearch" (keyup.enter)="applyConsentFilters()" placeholder="Search address" />
+        </label>
+        <label>
+          <span>Permission</span>
+          <select class="ui-select" [(ngModel)]="consentState">
+            <option value="">All recorded states</option>
+            @for (state of consentStates; track state.value) {
+              <option [value]="state.value">{{ state.label }}</option>
+            }
+          </select>
+        </label>
+        <label>
+          <span>Shop</span>
+          <select class="ui-select" [(ngModel)]="consentShop">
+            <option value="">All shops</option>
+            @for (shop of consentShops(); track shop) { <option [value]="shop">{{ shop }}</option> }
+          </select>
+        </label>
+        <div class="consent-page__toolbar-actions">
+          <button class="ui-button" type="button" (click)="clearConsentFilters()">Clear</button>
+          <button class="ui-button ui-button--primary" type="button" (click)="applyConsentFilters()">Apply</button>
+        </div>
+      </div>
+
+      <div class="consent-page__ledger-layout" [class.consent-page__ledger-layout--detail]="selectedConsent || detailLoading">
+        <section class="consent-page__ledger">
+          <header class="consent-page__section-header">
+            <div><h2>Recorded decisions</h2><span>{{ consentTotal | number }} evidence-backed addresses</span></div>
+            <span>Page {{ consentPage | number }}</span>
+          </header>
+          <div class="consent-page__table-wrap">
+            <table class="consent-page__table consent-page__table--consent">
+              <thead><tr><th>Address</th><th>Permission</th><th>Evidence</th><th>Shop</th><th>Updated</th><th></th></tr></thead>
+              <tbody>
+                @if (tableLoading) {
+                  <tr><td colspan="6" class="consent-page__empty">Loading permission evidence...</td></tr>
+                } @else if (consentRows.length === 0) {
+                  <tr><td colspan="6" class="consent-page__empty">No recorded permission decisions match these filters.</td></tr>
+                } @else {
+                  @for (row of consentRows; track row.emailId) {
+                    <tr [class.consent-page__row--selected]="selectedConsent?.emailId === row.emailId">
+                      <td><strong>{{ row.emailAddress }}</strong><small>Email #{{ row.emailId }}</small></td>
+                      <td><span class="consent-page__status" [attr.data-state]="row.state">{{ label(row.state) }}</span></td>
+                      <td><strong>{{ label(row.legalBasis) }}</strong><small>{{ label(row.source) }} · {{ row.policyVersion || 'No policy version' }}</small></td>
+                      <td>{{ row.shopDomain || 'Global / unknown' }}</td>
+                      <td>{{ row.evidenceAt | date: 'medium' }}</td>
+                      <td><button class="ui-button ui-button--compact" type="button" (click)="openConsent(row)">Evidence</button></td>
+                    </tr>
+                  }
+                }
+              </tbody>
+            </table>
+          </div>
+          <footer class="consent-page__pagination">
+            <button class="ui-button" type="button" (click)="previousConsentPage()" [disabled]="consentPage <= 1 || tableLoading">Previous</button>
+            <span>{{ consentRangeStart() | number }}–{{ consentRangeEnd() | number }} of {{ consentTotal | number }}</span>
+            <button class="ui-button" type="button" (click)="nextConsentPage()" [disabled]="consentPage * consentLimit >= consentTotal || tableLoading">Next</button>
+          </footer>
+        </section>
+
+        @if (selectedConsent || detailLoading) {
+          <aside class="consent-page__detail" aria-label="Consent evidence detail">
+            <header>
+              <div><span>Evidence timeline</span><strong>{{ selectedConsent?.email || 'Loading...' }}</strong></div>
+              <button type="button" class="consent-page__close" (click)="closeDetail()" aria-label="Close evidence panel" title="Close">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg>
+              </button>
+            </header>
+            @if (detailLoading) {
+              <div class="consent-page__detail-empty">Loading evidence...</div>
+            } @else if (selectedConsent) {
+              <div class="consent-page__detail-state">
+                <span class="consent-page__status" [attr.data-state]="selectedConsent.state">{{ label(selectedConsent.state) }}</span>
+                <div><span>Legal basis</span><strong>{{ label(selectedConsent.legalBasis) }}</strong></div>
+                <div><span>Delivery gate</span><strong>{{ selectedConsent.technicallySuppressed ? 'Suppressed' : 'Not suppressed' }}</strong></div>
+                @if (selectedConsent.suppressionReason) { <small>{{ label(selectedConsent.suppressionReason) }}</small> }
+              </div>
+              <ol class="consent-page__timeline">
+                @for (event of selectedHistory; track event.id) {
+                  <li>
+                    <span class="consent-page__timeline-dot"></span>
+                    <div class="consent-page__timeline-title"><strong>{{ label(event.action) }}</strong><time>{{ event.occurredAt | date: 'medium' }}</time></div>
+                    <p>{{ label(event.resultingState) }} · {{ label(event.source) }}</p>
+                    <dl>
+                      @if (event.shopDomain) { <div><dt>Shop</dt><dd>{{ event.shopDomain }}</dd></div> }
+                      @if (event.orderReference) { <div><dt>Order</dt><dd>{{ event.orderReference }}</dd></div> }
+                      @if (event.policyVersion) { <div><dt>Policy</dt><dd>{{ event.policyVersion }}</dd></div> }
+                      @if (event.createdBy) { <div><dt>Actor</dt><dd>{{ event.createdBy }}</dd></div> }
+                    </dl>
+                    @if (event.noticeText) { <blockquote>{{ event.noticeText }}</blockquote> }
+                  </li>
+                } @empty {
+                  <li class="consent-page__detail-empty">No consent events recorded.</li>
+                }
+              </ol>
+            }
+          </aside>
+        }
+      </div>
+    </section>
+  } @else {
+    <section class="consent-page__workspace">
+      <div class="ui-stats">
+        <div><span>Last 30 days</span><strong>{{ recoverySummary.last30Days | number }}</strong></div>
+        <div><span>Unattributed</span><strong>{{ (recoverySummary.byAttribution['unattributed'] || 0) | number }}</strong></div>
+        <div><span>Campaign attributed</span><strong>{{ (recoverySummary.byAttribution['campaign_attributed'] || 0) | number }}</strong></div>
+      </div>
+      <div class="consent-page__toolbar">
+        <label class="consent-page__search">
+          <span>Email or order</span>
+          <input class="ui-input" type="search" [(ngModel)]="recoverySearch" (keyup.enter)="applyRecoveryFilters()" placeholder="Search address or order" />
+        </label>
+        <label>
+          <span>Shop</span>
+          <select class="ui-select" [(ngModel)]="recoveryShop">
+            <option value="">All shops</option>
+            @for (shop of recoveryShops(); track shop) { <option [value]="shop">{{ shop }}</option> }
+          </select>
+        </label>
+        <label>
+          <span>Attribution</span>
+          <select class="ui-select" [(ngModel)]="recoveryAttribution">
+            <option value="">All attribution states</option>
+            <option value="unattributed">Unattributed</option>
+            <option value="campaign_attributed">Campaign attributed</option>
+          </select>
+        </label>
+        <div class="consent-page__toolbar-actions">
+          <button class="ui-button" type="button" (click)="clearRecoveryFilters()">Clear</button>
+          <button class="ui-button ui-button--primary" type="button" (click)="applyRecoveryFilters()">Apply</button>
+        </div>
+      </div>
+
+      <section class="consent-page__ledger">
+        <header class="consent-page__section-header">
+          <div><h2>Order-confirmed recoveries</h2><span>{{ recoveryTotal | number }} immutable transitions</span></div>
+          <span>Page {{ recoveryPage | number }}</span>
+        </header>
+        <div class="consent-page__table-wrap">
+          <table class="consent-page__table consent-page__table--recovery">
+            <thead><tr><th>Customer</th><th>Order</th><th>Shop</th><th>Permission at recovery</th><th>Attribution</th><th>Recovered</th></tr></thead>
+            <tbody>
+              @if (tableLoading) {
+                <tr><td colspan="6" class="consent-page__empty">Loading recovered customers...</td></tr>
+              } @else if (recoveryRows.length === 0) {
+                <tr><td colspan="6" class="consent-page__empty">No recovered customers match these filters.</td></tr>
+              } @else {
+                @for (row of recoveryRows; track row.id) {
+                  <tr>
+                    <td><strong>{{ row.emailAddress }}</strong><small>Customer #{{ row.customerId }} · Email #{{ row.emailId }}</small></td>
+                    <td><strong>{{ row.orderReference || 'No public reference' }}</strong><small>{{ row.orderSourceIdentifier }}</small></td>
+                    <td>{{ row.shopDomain || 'Unknown shop' }}</td>
+                    <td><span class="consent-page__status" [attr.data-state]="row.permissionStateAtRecovery">{{ label(row.permissionStateAtRecovery) }}</span></td>
+                    <td><span class="consent-page__attribution" [attr.data-attribution]="row.attributionStatus">{{ label(row.attributionStatus) }}</span><small>{{ row.campaignId ? 'Campaign #' + row.campaignId : 'No campaign evidence' }}</small></td>
+                    <td>{{ row.occurredAt | date: 'medium' }}</td>
+                  </tr>
+                }
+              }
+            </tbody>
+          </table>
+        </div>
+        <footer class="consent-page__pagination">
+          <button class="ui-button" type="button" (click)="previousRecoveryPage()" [disabled]="recoveryPage <= 1 || tableLoading">Previous</button>
+          <span>{{ recoveryRangeStart() | number }}–{{ recoveryRangeEnd() | number }} of {{ recoveryTotal | number }}</span>
+          <button class="ui-button" type="button" (click)="nextRecoveryPage()" [disabled]="recoveryPage * recoveryLimit >= recoveryTotal || tableLoading">Next</button>
+        </footer>
+      </section>
+    </section>
+  }
+</section>

@@ -1,0 +1,96 @@
+<section class="template-library">
+  <header class="ui-hero">
+    <div>
+      <h1 class="ui-title">Template Library</h1>
+      <p class="ui-subtitle">Create reusable email designs and publish immutable versions for campaigns.</p>
+    </div>
+    <button class="ui-button ui-button--primary" type="button" (click)="createOpen = true">
+      New template
+    </button>
+  </header>
+
+  @if (errorMessage) {
+    <div class="ui-notice ui-notice--error" role="alert">{{ errorMessage }}</div>
+  }
+
+  <div class="template-library__toolbar">
+    <div>
+      <strong>{{ templates.length | number }}</strong>
+      <span>templates</span>
+    </div>
+    <button class="ui-button" type="button" (click)="loadTemplates()" [disabled]="loading">
+      Refresh
+    </button>
+  </div>
+
+  <div class="template-library__table-wrap">
+    <table class="template-library__table">
+      <thead>
+        <tr>
+          <th>Template</th>
+          <th>Status</th>
+          <th>Subject</th>
+          <th>Updated</th>
+          <th><span class="sr-only">Action</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        @if (loading) {
+          <tr>
+            <td colspan="5" class="template-library__empty">Loading templates...</td>
+          </tr>
+        } @else if (templates.length === 0) {
+          <tr>
+            <td colspan="5" class="template-library__empty">
+              No templates yet. Create the first master design.
+            </td>
+          </tr>
+        } @else {
+          @for (template of templates; track template.id) {
+            <tr>
+              <td>
+                <strong>{{ template.name }}</strong>
+                <span>{{ template.description || 'Reusable marketing email' }}</span>
+              </td>
+              <td>
+                <span class="template-library__status" [class.template-library__status--active]="template.status === 'active'">
+                  {{ statusLabel(template) }}
+                </span>
+              </td>
+              <td>{{ template.subject || 'Subject not set' }}</td>
+              <td>{{ template.updatedAt | date: 'medium' }}</td>
+              <td>
+                <a class="ui-button" [routerLink]="['/marketing/templates', template.id, 'edit']">Edit</a>
+              </td>
+            </tr>
+          }
+        }
+      </tbody>
+    </table>
+  </div>
+</section>
+
+@if (createOpen) {
+  <div class="template-library__modal-backdrop" (click)="createOpen = false">
+    <section class="template-library__modal" role="dialog" aria-modal="true" aria-labelledby="create-template-title" (click)="$event.stopPropagation()">
+      <h2 id="create-template-title">Create template</h2>
+      <label for="template-name">Name</label>
+      <input
+        id="template-name"
+        class="ui-input"
+        type="text"
+        maxlength="180"
+        [(ngModel)]="newTemplateName"
+        (keyup.enter)="createTemplate()"
+        placeholder="Summer campaign"
+        autofocus
+      />
+      <div class="template-library__modal-actions">
+        <button class="ui-button" type="button" (click)="createOpen = false">Cancel</button>
+        <button class="ui-button ui-button--primary" type="button" (click)="createTemplate()" [disabled]="!newTemplateName.trim() || creating">
+          {{ creating ? 'Creating...' : 'Create' }}
+        </button>
+      </div>
+    </section>
+  </div>
+}

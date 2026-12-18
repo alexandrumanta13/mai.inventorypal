@@ -3,6 +3,7 @@ import { SyntaxValidator } from '../validators/syntax.validator';
 import { FilterValidator } from '../validators/filter.validator';
 import { VerificationStatus } from '@shared/enums/verification-status.enum';
 import { ImportSourceType } from '@shared/enums/import-source.enum';
+import { ExternalValidationProvider, SendEligibility } from '@shared/enums/email-validation.enum';
 
 describe('ValidationIntakeGateService', () => {
   let service: ValidationIntakeGateService;
@@ -11,7 +12,7 @@ describe('ValidationIntakeGateService', () => {
     count: jest.Mock;
     createQueryBuilder: jest.Mock;
   };
-  let verificationQueue: { add: jest.Mock };
+  let verificationQueue: { add: jest.Mock; getDeduplicationJobId: jest.Mock };
   let emailsService: { storeTypoCandidate: jest.Mock };
 
   beforeEach(() => {
@@ -22,6 +23,7 @@ describe('ValidationIntakeGateService', () => {
     };
     verificationQueue = {
       add: jest.fn().mockResolvedValue({ id: 'job-1' }),
+      getDeduplicationJobId: jest.fn().mockResolvedValue(null),
     };
     emailsService = {
       storeTypoCandidate: jest.fn().mockResolvedValue(true),
@@ -231,11 +233,43 @@ describe('ValidationIntakeGateService', () => {
       {
         email: 'client@gmail.com',
         skipSmtp: false,
+        trigger: 'incremental_intake',
       },
       expect.objectContaining({
         attempts: 2,
+        deduplication: {
+          id: expect.stringMatching(/^email-verification-[a-f0-9]{32}$/),
+        },
       }),
     );
+  });
+
+  it('does not requeue already validated safe-to-send emails', async () => {
+    emailRepository.findOne.mockResolvedValueOnce({
+      email: 'client@gmail.com',
+      verificationStatus: VerificationStatus.VALID,
+      sendEligibility: SendEligibility.SAFE_TO_SEND,
+      lastValidationSource: ExternalValidationProvider.ZEROBOUNCE,
+      lastValidationAt: new Date(),
+      hasTypo: false,
+    });
+
+    await expect(service.queueValidation('client@gmail.com')).resolves.toBe(false);
+    expect(verificationQueue.getDeduplicationJobId).not.toHaveBeenCalled();
+    expect(verificationQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('deduplicates concurrent verification jobs for the same email', async () => {
+    emailRepository.findOne.mockResolvedValueOnce({
+      email: 'client@gmail.com',
+      verificationStatus: VerificationStatus.PENDING,
+      sendEligibility: SendEligibility.PENDING,
+      hasTypo: false,
+    });
+    verificationQueue.getDeduplicationJobId.mockResolvedValueOnce('existing-job-42');
+
+    await expect(service.queueValidation('client@gmail.com')).resolves.toBe(false);
+    expect(verificationQueue.add).not.toHaveBeenCalled();
   });
 
   it('does not queue validation for suppressed or typo emails', async () => {
@@ -275,10 +309,43 @@ describe('ValidationIntakeGateService', () => {
       {
         email: 'client@yahoo.com',
         skipSmtp: false,
+        trigger: 'incremental_intake',
       },
       expect.objectContaining({
         attempts: 2,
       }),
     );
+  });
+
+  it('applies a cooldown before retrying a recent internal SMTP-only failure', async () => {
+    emailRepository.findOne.mockResolvedValueOnce({
+      email: 'client@yahoo.com',
+      verificationStatus: VerificationStatus.INVALID,
+      sendEligibility: SendEligibility.DO_NOT_SEND,
+      hasValidSyntax: true,
+      hasValidDns: true,
+      hasValidSmtp: false,
+      doNotSendReason: 'invalid',
+      lastValidationSource: ExternalValidationProvider.INTERNAL,
+      lastValidationAt: new Date(Date.now() - 60 * 60 * 1000),
+      hasTypo: false,
+    });
+
+    await expect(service.queueValidation('client@yahoo.com')).resolves.toBe(false);
+    expect(verificationQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('queues an unverified review row once', async () => {
+    emailRepository.findOne.mockResolvedValueOnce({
+      email: 'contact@company.ro',
+      verificationStatus: VerificationStatus.UNKNOWN,
+      sendEligibility: SendEligibility.REVIEW,
+      lastValidationAt: null,
+      lastVerifiedAt: null,
+      hasTypo: false,
+    });
+
+    await expect(service.queueValidation('contact@company.ro')).resolves.toBe(true);
+    expect(verificationQueue.add).toHaveBeenCalledTimes(1);
   });
 });

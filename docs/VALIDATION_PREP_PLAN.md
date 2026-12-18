@@ -1,6 +1,6 @@
 # Validation Prep Plan
 
-Last updated: 2026-07-06
+Last updated: 2026-07-10
 
 ## Current Production Guardrail
 
@@ -50,6 +50,17 @@ Follow-up check on 2026-07-06:
   - bounce scans do not overwrite unsubscribe/manual-test rows
   - abuse scans do not overwrite protected rows
   - protected rows can still keep harmless customer linkage/order metadata where appropriate, without changing send eligibility
+
+Read-only production audit on 2026-07-10:
+
+- accepted typo rows: `1,024`
+- correctly classified for external validation: `925`
+- protected `do_not_send`: `97`
+- accepted typo rows incorrectly marked `safe_to_send`: `0`
+- ZeroBounce batch `#4`: `5` submitted and processed; `2` valid, `1` invalid, `2` review
+- ZeroBounce batch `#3`: `10` rows were recorded in the old audit, but only `8` submitted rows could be reconstructed; those `8` remain `review` with `response_not_persisted`
+- the `2` unrecoverable rows from batch `#3` must not be resubmitted based on guesswork
+- SuppliKit import job `#949` was still `running` at `1300/1966` after 88 minutes; no verification queue job was active, so it is being monitored as a possible stale import rather than interrupted
 
 Rollout checklist status:
 
@@ -122,7 +133,7 @@ Recoverable missing-email flow is also prepared to avoid dry-run side effects.
 
 There is already a CSV/export concept for external validation batches.
 
-Current implementation is named around NeverBounce, but this should be renamed/generalized before we treat it as the main validation product.
+The implementation is now provider-neutral at the batch/import layer, with ZeroBounce as the active external API adapter.
 
 ## What Is Missing
 
@@ -171,7 +182,7 @@ getBatchResults(batchId)
 mapProviderResult(raw)
 ```
 
-ZeroBounce should be the first serious provider candidate because it has richer quality states:
+ZeroBounce is the first external provider integrated because it has richer quality states:
 
 - `spamtrap`
 - `abuse`
@@ -184,7 +195,7 @@ ZeroBounce should be the first serious provider candidate because it has richer 
 - `toxic`
 - `accept_all`
 
-NeverBounce remains useful as a fallback because it has a simpler batch flow and known CSV/result model.
+NeverBounce is not part of the current implementation plan. A second provider may be added later only if the primary external validation process shows a measurable gap.
 
 ### Validation UI
 
@@ -354,29 +365,40 @@ Current integration points:
 - Gmail smart-scan updates refresh send eligibility when rows are marked valid, invalid, unsubscribed, risky or typo review.
 - Internal verifier updates send eligibility when verification results are saved.
 - Campaign CSV exports default to `safe_to_send`; `review` and `pending` require explicit operator selection.
-- NeverBounce CSV exports remain separate validation-provider batches and are not treated as campaign-safe exports.
+- External provider exports remain separate validation-provider batches and are not treated as campaign-safe exports.
 - Existing production rows will be backfilled by migration when deployed.
 
-### Step 4: Generalize External Validation Naming
+### Step 4: Generalize External Validation Naming - done locally
 
-Rename the NeverBounce-specific UI/API concepts to neutral names:
+Use neutral names for the shared UI/API concepts:
 
 - External validation
 - Provider batch
 - Provider result import
 
-Then plug ZeroBounce as first provider candidate.
+The UI/API now expose provider-neutral batch and result concepts while keeping the ZeroBounce adapter explicit.
 
-### Step 5: ZeroBounce Adapter
+### Step 5: ZeroBounce Adapter - implemented locally and deployed
 
-Implement only after local model is ready:
+Implemented behavior:
 
-- config keys
-- single validation
-- batch/file flow or batch API flow
-- result mapping
-- raw response storage
-- retry/rate handling
+- config keys and credit check
+- explicit, operator-selected batch validation
+- selected-row API batch flow
+- result mapping into internal eligibility
+- raw request/response and submitted rows stored in batch metadata
+- durable validation events linked to each email
+- duplicate protection so a validated email is not silently resubmitted
+- visible provider batch history and result import path
+
+The application never auto-submits the full queue to ZeroBounce. The operator selects the exact rows, sees the estimated credit use, and confirms the batch.
+
+Additional protection implemented locally:
+
+- each selected row is persisted as `submission_reserved` before the ZeroBounce request;
+- provider results update that reserved event instead of creating an unlinked audit row;
+- missing provider rows and failed/lost responses become `response_not_persisted` and remain excluded from future ZeroBounce previews;
+- this protection is tested locally and awaits deployment after the active import job is resolved.
 
 ### Step 5A: Elastic Email Transactional Signals
 
@@ -420,13 +442,27 @@ Operational rollout:
    - disabled flags: `NotificationForSent`, `NotificationForOpened`, `NotificationForClicked`
 6. expose Elastic Email stats in the Verification dashboard
 
-### Step 6: Production Rollout
+### Step 6: Production Rollout - completed
 
-Only after Gmail historical job `43` finishes:
+The validation rollout was completed after Gmail historical job `43` finished:
 
-1. inspect job `43` result
-2. decide what to do with waiting daily jobs
-3. deploy already prepared safe frontend/API changes
-4. avoid worker restart unless worker changes are explicitly needed
-5. run typo/customer backfills in controlled jobs
-6. enable validation gate behavior progressively
+1. job `43` was inspected and completed
+2. waiting daily jobs were reviewed and the daily cron guard was added
+3. validation frontend/API changes were deployed with the normal production script
+4. worker changes were restarted after the historical scan
+5. validation migrations and send-eligibility backfill were applied
+6. protected manual decisions and stale import jobs were reconciled
+
+## Current Next Step
+
+The validation foundation was closed operationally on 2026-07-11:
+
+1. eligibility and external-batch audits are reconciled;
+2. bounce recovery has no pending candidates;
+3. ZeroBounce batches preserve submitted rows and provider responses;
+4. the response-loss exception is quarantined in `review`;
+5. daily Gmail and Elastic protections are covered by tests and production audits.
+
+Typo and external-review queues remain ongoing list-hygiene backlogs, but they are excluded from campaigns by `sendEligibility` and no longer block provider-independent marketing development.
+
+See [EMAIL_MARKETING_DELIVERY_ARCHITECTURE.md](./EMAIL_MARKETING_DELIVERY_ARCHITECTURE.md) for the later SES/SendGrid/Elastic Email delivery architecture.

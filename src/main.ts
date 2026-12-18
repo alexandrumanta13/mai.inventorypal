@@ -14,17 +14,18 @@ async function bootstrap() {
 
   if (!shouldRunHttpApi()) {
     logger.error(
-      `Refusing to start HTTP API because INVENTORYPAL_PROCESS_ROLE=${processRole}. Use dist/src/worker.js for worker processes.`,
+      `Refusing to start HTTP API because INVENTORYPAL_PROCESS_ROLE=${processRole}. Use the dedicated worker entry point for this process role.`,
     );
     process.exit(1);
   }
 
-  // Use Fastify for better performance
+  // Use Fastify behind Nginx reverse proxy
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter(),
+    new FastifyAdapter({ trustProxy: true }),
     {
       logger: ['error', 'warn', 'log', 'debug', 'verbose'],
+      rawBody: true,
     },
   );
 
@@ -44,9 +45,16 @@ async function bootstrap() {
     }),
   );
 
-  // Enable CORS
+  // Enable CORS (restricted to configured public app origin in production)
+  const publicAppUrl = configService.get<string>(
+    'MARKETING_PUBLIC_APP_URL',
+    'https://mailpal.inventorypal.ro',
+  );
+  const corsOrigin = nodeEnv === 'production'
+    ? Array.from(new Set([publicAppUrl.replace(/\/+$/, ''), 'https://mailpal.inventorypal.ro']))
+    : true;
   app.enableCors({
-    origin: true,
+    origin: corsOrigin,
     credentials: true,
   });
 

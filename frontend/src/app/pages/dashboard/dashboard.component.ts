@@ -1,6 +1,9 @@
 import { Component, OnInit } from '@angular/core';
+import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
+import { RouterLink } from '@angular/router';
 import { catchError, forkJoin, of } from 'rxjs';
+import { GmailScanProgressComponent } from '../../shared/components/gmail-scan-progress.component';
 
 interface EmailStats {
   total: number;
@@ -71,7 +74,8 @@ interface GmailScanStats {
 
 @Component({
   selector: 'app-dashboard',
-  standalone: false,
+  standalone: true,
+  imports: [CommonModule, RouterLink, GmailScanProgressComponent],
   templateUrl: './dashboard.component.html',
   styleUrls: ['./dashboard.component.scss']
 })

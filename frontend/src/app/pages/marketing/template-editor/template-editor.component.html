@@ -1,0 +1,224 @@
+<section class="template-editor">
+  <header class="template-editor__header">
+    <div class="template-editor__identity">
+      <a routerLink="/marketing/templates" aria-label="Back to templates" title="Back to templates">←</a>
+      <div>
+        @if (template) {
+          <input class="template-editor__name" type="text" maxlength="180" [(ngModel)]="template.name" (ngModelChange)="markDirty()" />
+          <span>{{ template.status === 'active' ? 'Published v' + template.currentVersion : 'Draft' }}</span>
+          <small class="template-editor__save-state" [class.is-conflict]="saveState === 'conflict'">
+            @switch (saveState) {
+              @case ('saving') { Saving }
+              @case ('unsaved') { Unsaved changes }
+              @case ('conflict') { Save conflict }
+              @default { Saved }
+            }
+          </small>
+        } @else {
+          <strong>Template editor</strong>
+        }
+      </div>
+    </div>
+
+    <div class="template-editor__tools" aria-label="Editor tools">
+      <button class="ui-button" type="button" (click)="openAssets()" [disabled]="loading">
+        Assets
+      </button>
+      <button class="ui-button" type="button" (click)="preview()" [disabled]="loading || compiling">
+        {{ compiling ? 'Compiling...' : 'Preview' }}
+      </button>
+      <button class="ui-button" type="button" (click)="openTestSend()" [disabled]="loading || dirty || saving" title="Available after the draft is saved">
+        Test send
+      </button>
+      <button class="ui-button" type="button" (click)="save()" [disabled]="loading || saving || !dirty">
+        {{ saving ? 'Saving...' : 'Save draft' }}
+      </button>
+      <button class="ui-button ui-button--primary" type="button" (click)="publish()" [disabled]="loading || publishing || dirty">
+        {{ publishing ? 'Publishing...' : 'Publish' }}
+      </button>
+    </div>
+  </header>
+
+  @if (message || errorMessage) {
+    <div class="template-editor__message" [class.template-editor__message--error]="errorMessage">
+      {{ errorMessage || message }}
+    </div>
+  }
+
+  @if (template) {
+    <div class="template-editor__meta">
+      <label>
+        <span>Subject</span>
+        <input class="ui-input" type="text" maxlength="255" [(ngModel)]="template.subject" (ngModelChange)="markDirty()" placeholder="Campaign subject" />
+      </label>
+      <label>
+        <span>Preheader</span>
+        <input class="ui-input" type="text" maxlength="255" [(ngModel)]="template.preheader" (ngModelChange)="markDirty()" placeholder="Inbox preview text" />
+      </label>
+    </div>
+
+    <div class="template-editor__personalization">
+      <label class="template-editor__tag-select">
+        <span>Merge tag</span>
+        <select class="ui-select" [(ngModel)]="selectedMergeTag">
+          @for (tag of mergeTags; track tag.key) {
+            <option [value]="tag.key">{{ tag.label }} · {{ tag.token }}</option>
+          }
+        </select>
+      </label>
+
+      <div class="template-editor__target" role="group" aria-label="Insert merge tag into">
+        <button type="button" [class.is-active]="insertionTarget === 'subject'" (click)="insertionTarget = 'subject'">Subject</button>
+        <button type="button" [class.is-active]="insertionTarget === 'preheader'" (click)="insertionTarget = 'preheader'">Preheader</button>
+        <button type="button" [class.is-active]="insertionTarget === 'content'" (click)="insertionTarget = 'content'">Content</button>
+      </div>
+
+      <button class="ui-button" type="button" (click)="insertMergeTag()" [disabled]="!selectedMergeTag">
+        Insert
+      </button>
+
+      <div class="template-editor__check-summary" [class.has-errors]="validation?.errors">
+        @if (validation) {
+          <strong>{{ validation.errors ? validation.errors + ' blocking' : 'Ready' }}</strong>
+          <span>{{ validation.warnings }} warnings · {{ validation.usedTags.length }} tags</span>
+        } @else {
+          <strong>Not checked</strong>
+          <span>Save or preview to refresh</span>
+        }
+      </div>
+    </div>
+
+    @if (validation?.issues?.length) {
+      <div class="template-editor__checks" aria-live="polite">
+        @for (issue of validation!.issues; track issue.code + issue.field + (issue.token || '')) {
+          <span [class.is-error]="issue.severity === 'error'">{{ issue.message }}</span>
+        }
+      </div>
+    }
+  }
+
+  <div class="template-editor__workspace" [class.template-editor__workspace--loading]="loading">
+    @if (loading) {
+      <div class="template-editor__loading">Loading editor...</div>
+    }
+    <div #editorHost class="template-editor__canvas"></div>
+  </div>
+</section>
+
+@if (previewOpen) {
+  <div class="template-editor__preview-backdrop" (click)="previewOpen = false">
+    <section class="template-editor__preview" role="dialog" aria-modal="true" aria-labelledby="preview-title" (click)="$event.stopPropagation()">
+      <header>
+        <div>
+          <span>Compiled HTML</span>
+          <h2 id="preview-title">Email preview</h2>
+          <p>{{ previewSubject }}</p>
+          @if (previewPreheader) {
+            <small>{{ previewPreheader }}</small>
+          }
+        </div>
+        <button class="ui-icon-button" type="button" (click)="previewOpen = false" aria-label="Close preview" title="Close">×</button>
+      </header>
+      <iframe title="Email preview" sandbox="" [attr.srcdoc]="previewHtml"></iframe>
+    </section>
+  </div>
+}
+
+@if (testSendOpen) {
+  <div class="template-editor__test-backdrop" (click)="testSendOpen = false">
+    <section class="template-editor__test-dialog" role="dialog" aria-modal="true" aria-labelledby="test-send-title" (click)="$event.stopPropagation()">
+      <header>
+        <div>
+          <span>Simulation only</span>
+          <h2 id="test-send-title">Test send</h2>
+        </div>
+        <button class="ui-icon-button" type="button" (click)="testSendOpen = false" aria-label="Close test send" title="Close">×</button>
+      </header>
+
+      <div class="template-editor__test-form">
+        <label>
+          <span>Internal recipient</span>
+          <input class="ui-input" type="email" maxlength="255" [(ngModel)]="testRecipient" />
+        </label>
+        <button class="ui-button ui-button--primary" type="button" (click)="runTestSend()" [disabled]="!testRecipient.trim() || testSending">
+          {{ testSending ? 'Simulating...' : 'Run simulation' }}
+        </button>
+      </div>
+
+      @if (testSendResult) {
+        <div class="template-editor__test-result">
+          <strong>{{ testSendResult.status === 'simulated' ? 'Simulation completed' : testSendResult.status }}</strong>
+          <span>{{ testSendResult.recipient }} · {{ testSendResult.provider }}</span>
+          @if (testSendResult.status === 'simulated') {
+            <small>No email was delivered.</small>
+          }
+        </div>
+      }
+
+      <div class="template-editor__test-history">
+        <h3>Recent attempts</h3>
+        @if (!testSendHistory.length) {
+          <p>No test-send attempts recorded.</p>
+        } @else {
+          @for (attempt of testSendHistory; track attempt.id) {
+            <div class="template-editor__test-row">
+              <span [class.is-blocked]="attempt.status === 'blocked' || attempt.status === 'failed'">{{ attempt.status }}</span>
+              <strong>{{ attempt.recipient }}</strong>
+              <time>{{ attempt.createdAt | date: 'short' }}</time>
+            </div>
+          }
+        }
+      </div>
+    </section>
+  </div>
+}
+
+@if (assetDrawerOpen) {
+  <div class="template-editor__drawer-backdrop" (click)="assetDrawerOpen = false"></div>
+  <aside class="template-editor__drawer" aria-label="Asset library">
+    <header>
+      <div>
+        <span>Marketing media</span>
+        <h2>Assets</h2>
+      </div>
+      <button class="ui-icon-button" type="button" (click)="assetDrawerOpen = false" aria-label="Close assets" title="Close">×</button>
+    </header>
+
+    <div class="template-editor__asset-form">
+      <label>
+        <span>Name</span>
+        <input class="ui-input" type="text" maxlength="180" [(ngModel)]="assetName" placeholder="Product hero" />
+      </label>
+      <label>
+        <span>Public HTTPS URL</span>
+        <input class="ui-input" type="url" maxlength="768" [(ngModel)]="assetUrl" placeholder="https://cdn.example.com/image.jpg" />
+      </label>
+      <label>
+        <span>Alternative text</span>
+        <input class="ui-input" type="text" maxlength="255" [(ngModel)]="assetAltText" placeholder="Describe the image" />
+      </label>
+      <button class="ui-button ui-button--primary" type="button" (click)="createAsset()" [disabled]="!assetName.trim() || !assetUrl.trim() || assetCreating">
+        {{ assetCreating ? 'Adding...' : 'Add image' }}
+      </button>
+    </div>
+
+    <div class="template-editor__asset-list">
+      @if (assetsLoading) {
+        <div class="template-editor__asset-empty">Loading assets...</div>
+      } @else if (!assets.length) {
+        <div class="template-editor__asset-empty">No images registered.</div>
+      } @else {
+        @for (asset of assets; track asset.id) {
+          <article class="template-editor__asset-row">
+            <img [src]="asset.url" [alt]="asset.altText" loading="lazy" />
+            <div>
+              <strong>{{ asset.name }}</strong>
+              <span>{{ asset.altText || 'Decorative image' }}</span>
+            </div>
+            <button class="ui-button ui-button--sm" type="button" (click)="insertAsset(asset)">Insert</button>
+          </article>
+        }
+      }
+    </div>
+  </aside>
+}

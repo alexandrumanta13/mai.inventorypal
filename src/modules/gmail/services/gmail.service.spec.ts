@@ -35,6 +35,7 @@ describe('GmailService smart scan helpers', () => {
       filterValidator as any,
       sendEligibilityService as any,
       bounceRecoveryService as any,
+      {} as any,
     ) as any;
   });
 
@@ -167,14 +168,14 @@ Ilfov\r
     expect(service.buildSmartScanQuery({
       afterDate: '2026-06-01',
       beforeDate: '2026-07-01',
-    })).toBe('in:anywhere -in:trash -in:spam after:2026/06/01 before:2026/07/01');
+    })).toBe('in:anywhere -in:trash -in:spam after:1780272000 before:1782864000');
   });
 
   it('can include spam and trash when explicitly requested', () => {
     expect(service.buildSmartScanQuery({
       afterDate: '2026-06-01',
       includeSpamTrash: true,
-    })).toBe('in:anywhere after:2026/06/01');
+    })).toBe('in:anywhere after:1780272000');
   });
 
   it('does not classify order cancellation as unsubscribe by pattern', () => {
@@ -248,6 +249,7 @@ Diagnostic-Code: smtp; 550-5.1.1 The email account that you tried to reach does 
       filterValidator as any,
       sendEligibilityService as any,
       bounceRecoveryService as any,
+      {} as any,
     ) as any;
 
     await localService.markEmailAsValid('client@example.com', {
@@ -294,6 +296,7 @@ Diagnostic-Code: smtp; 550-5.1.1 The email account that you tried to reach does 
       filterValidator as any,
       sendEligibilityService as any,
       bounceRecoveryService as any,
+      {} as any,
     ) as any;
 
     await expect(localService.markEmailAsValid('client@example.com')).resolves.toBe(false);
@@ -325,6 +328,7 @@ Diagnostic-Code: smtp; 550-5.1.1 The email account that you tried to reach does 
       filterValidator as any,
       sendEligibilityService as any,
       bounceRecoveryService as any,
+      {} as any,
     ) as any;
 
     await expect(localService.markEmailAsValid('client@example.com')).resolves.toBe(false);
@@ -369,6 +373,7 @@ Diagnostic-Code: smtp; 550-5.1.1 The email account that you tried to reach does 
       filterValidator as any,
       sendEligibilityService as any,
       bounceRecoveryService as any,
+      {} as any,
     ) as any;
 
     await expect(localService.markEmailAsInvalid('client@example.com')).resolves.toBe(false);
@@ -407,6 +412,7 @@ Diagnostic-Code: smtp; 550-5.1.1 The email account that you tried to reach does 
       filterValidator as any,
       sendEligibilityService as any,
       bounceRecoveryService as any,
+      {} as any,
     ) as any;
     const longCity = 'Bucuresti '.repeat(20);
 
@@ -455,6 +461,7 @@ Diagnostic-Code: smtp; 550-5.1.1 The email account that you tried to reach does 
       typoFilterValidator as any,
       sendEligibilityService as any,
       bounceRecoveryService as any,
+      {} as any,
     ) as any;
 
     await localService.markEmailAsValid('client@gamil.com', {
@@ -507,6 +514,7 @@ Diagnostic-Code: smtp; 550-5.1.1 The email account that you tried to reach does 
       typoFilterValidator as any,
       sendEligibilityService as any,
       bounceRecoveryService as any,
+      {} as any,
     ) as any;
 
     await expect(localService.markEmailAsValid('client@gamil.com')).resolves.toBe(false);

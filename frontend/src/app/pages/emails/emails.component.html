@@ -1,7 +1,6 @@
 <section class="ui-page ui-page--wide emails-page">
   <header class="ui-hero">
     <div>
-      <span class="ui-kicker">Email intelligence</span>
       <h1 class="ui-title">Emails</h1>
       <p class="ui-subtitle">
         Review imported emails, queue selected records for verification and isolate risky contacts before campaigns.
@@ -22,27 +21,27 @@
   </header>
 
   @if (errorMessage) {
-    <div class="ui-error" role="alert">{{ errorMessage }}</div>
+    <div class="ui-notice ui-notice--error" role="alert">{{ errorMessage }}</div>
   }
 
   @if (actionMessage) {
-    <div class="emails-page__notice">{{ actionMessage }}</div>
+    <div class="ui-notice" role="status">{{ actionMessage }}</div>
   }
 
-  <div class="emails-tabs" role="tablist" aria-label="Email workspace">
-    <button type="button" [class.emails-tabs__tab--active]="activeTab === 'list'" class="emails-tabs__tab" (click)="setActiveTab('list')">
+  <div class="ui-tabs" role="tablist" aria-label="Email workspace">
+    <button type="button" [class.is-active]="activeTab === 'list'" (click)="setActiveTab('list')">
       List
     </button>
-    <button type="button" [class.emails-tabs__tab--active]="activeTab === 'analytics'" class="emails-tabs__tab" (click)="setActiveTab('analytics')">
+    <button type="button" [class.is-active]="activeTab === 'analytics'" (click)="setActiveTab('analytics')">
       Analytics
     </button>
-    <button type="button" [class.emails-tabs__tab--active]="activeTab === 'risk'" class="emails-tabs__tab" (click)="setActiveTab('risk')">
+    <button type="button" [class.is-active]="activeTab === 'risk'" (click)="setActiveTab('risk')">
       Risk review
     </button>
-    <button type="button" [class.emails-tabs__tab--active]="activeTab === 'typos'" class="emails-tabs__tab" (click)="setActiveTab('typos')">
+    <button type="button" [class.is-active]="activeTab === 'typos'" (click)="setActiveTab('typos')">
       Typo recovery
     </button>
-    <button type="button" [class.emails-tabs__tab--active]="activeTab === 'validation'" class="emails-tabs__tab" (click)="setActiveTab('validation')">
+    <button type="button" [class.is-active]="activeTab === 'validation'" (click)="setActiveTab('validation')">
       Validation
     </button>
   </div>
@@ -54,17 +53,17 @@
         <div class="ui-metric__value">{{ analytics.total | number }}</div>
         <div class="ui-metric__meta">Imported records</div>
       </article>
-      <article class="ui-card ui-metric ui-metric--success">
+      <article class="ui-card ui-metric">
         <div class="ui-metric__label">With customers</div>
         <div class="ui-metric__value">{{ analytics.withCustomers | number }}</div>
         <div class="ui-metric__meta">{{ analytics.total ? ((analytics.withCustomers / analytics.total) * 100).toFixed(1) : 0 }}% linked</div>
       </article>
-      <article class="ui-card ui-metric ui-metric--warning">
+      <article class="ui-card ui-metric">
         <div class="ui-metric__label">Without customers</div>
         <div class="ui-metric__value">{{ analytics.withoutCustomers | number }}</div>
         <div class="ui-metric__meta">Needs matching review</div>
       </article>
-      <article class="ui-card ui-metric ui-metric--info">
+      <article class="ui-card ui-metric">
         <div class="ui-metric__label">Avg score</div>
         <div class="ui-metric__value">{{ analytics.averageQualityScore?.toFixed(1) || '0.0' }}</div>
         <div class="ui-metric__meta">Quality out of 100</div>
@@ -289,7 +288,7 @@
           <p class="ui-card__subtitle">Largest email providers in the list</p>
         </div>
       </div>
-      <div class="ui-card__body emails-page__provider-grid">
+      <div class="ui-card__body ui-stats">
         <div class="emails-page__provider" *ngFor="let provider of emailProviders">
           <strong>{{ provider.provider }}</strong>
           <span>{{ provider.count | number }}</span>
@@ -308,7 +307,7 @@
             <p class="ui-card__subtitle">Records that need caution before sending</p>
           </div>
         </div>
-        <div class="ui-card__body emails-page__risk-grid">
+        <div class="ui-card__body ui-stats">
           <div>
             <span>Disposable</span>
             <strong>{{ riskAssessment.disposableEmails | number }}</strong>
@@ -335,7 +334,7 @@
             <p class="ui-card__subtitle">Send-readiness categories</p>
           </div>
         </div>
-        <div class="ui-card__body emails-page__risk-grid">
+        <div class="ui-card__body ui-stats">
           <div>
             <span>Safe to send</span>
             <strong>{{ deliverability.safeToSend | number }}</strong>
@@ -386,12 +385,12 @@
 
   @if (activeTab === 'typos') {
     <div class="ui-grid ui-grid--metrics">
-      <article class="ui-card ui-metric ui-metric--warning">
+      <article class="ui-card ui-metric">
         <div class="ui-metric__label">Typo candidates</div>
         <div class="ui-metric__value">{{ typoTotal | number }}</div>
         <div class="ui-metric__meta">Saved for recovery</div>
       </article>
-      <article class="ui-card ui-metric ui-metric--info">
+      <article class="ui-card ui-metric">
         <div class="ui-metric__label">Checked</div>
         <div class="ui-metric__value">{{ getTypoFullScanTotal('scanned') | number }}</div>
         <div class="ui-metric__meta">{{ getTypoFullScanPhaseLabel() }}</div>
@@ -401,7 +400,7 @@
         <div class="ui-metric__value">{{ getTypoFullScanTotal('found') | number }}</div>
         <div class="ui-metric__meta">Typo matches</div>
       </article>
-      <article class="ui-card ui-metric ui-metric--success">
+      <article class="ui-card ui-metric">
         <div class="ui-metric__label">Remaining</div>
         <div class="ui-metric__value">{{ getTypoFullScanTotal('remaining') | number }}</div>
         <div class="ui-metric__meta">Unscanned rows</div>
@@ -430,7 +429,7 @@
         </span>
       </div>
       <div class="ui-card__body emails-page__typo-audit">
-        <div class="emails-page__scan-summary">
+        <div class="ui-stats">
           <div>
             <span>Phase</span>
             <strong>{{ getTypoFullScanPhaseLabel() }}</strong>
@@ -772,7 +771,7 @@
       </div>
 
       @if (campaignPreview) {
-        <div class="ui-card__body emails-page__neverbounce-summary">
+        <div class="ui-card__body ui-stats">
           <div>
             <span>Total rows</span>
             <strong>{{ campaignPreview.total | number }}</strong>
@@ -880,7 +879,7 @@
       </div>
 
       @if (neverBouncePreview) {
-        <div class="ui-card__body emails-page__neverbounce-summary">
+        <div class="ui-card__body ui-stats">
           <div>
             <span>Total rows</span>
             <strong>{{ neverBouncePreview.total | number }}</strong>

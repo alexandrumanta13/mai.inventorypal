@@ -1,21 +1,20 @@
 <section class="ui-page ui-page--wide verification-page">
   <header class="ui-hero">
     <div>
-      <span class="ui-kicker">Quality gate</span>
       <h1 class="ui-title">Validation</h1>
       <p class="ui-subtitle">
-        Central intake state for SuppliKit auto-add, internal verification, typo recovery and ZeroBounce cleanup.
+        Review incoming addresses, recover delivery failures and validate selected corrections.
       </p>
       <p class="verification-page__updated" *ngIf="lastUpdated">Last refreshed {{ lastUpdated | date:'shortTime' }}</p>
     </div>
 
     <div class="ui-hero-actions">
-      <button class="ui-button" type="button" (click)="reloadDashboard()" [disabled]="loading">Reload dashboard</button>
+      <button class="ui-button" type="button" (click)="reloadDashboard()" [disabled]="loading">Refresh data</button>
     </div>
   </header>
 
-  <div class="ui-error" role="alert" *ngIf="errorMessage">{{ errorMessage }}</div>
-  <div class="verification-page__notice" *ngIf="actionMessage">{{ actionMessage }}</div>
+  <div class="ui-notice ui-notice--error" role="alert" *ngIf="errorMessage">{{ errorMessage }}</div>
+  <div class="ui-notice" role="status" *ngIf="actionMessage">{{ actionMessage }}</div>
 
   <div class="ui-loading" *ngIf="loading">
     <div>
@@ -32,906 +31,76 @@
         <div class="ui-metric__meta">All known rows</div>
       </article>
 
-      <article class="ui-card ui-metric ui-metric--warning">
+      <article class="ui-card ui-metric">
         <div class="ui-metric__label">Pending validation</div>
         <div class="ui-metric__value">{{ overview.totals.pendingValidation | number }}</div>
         <div class="ui-metric__meta">Accepted, not verified</div>
       </article>
 
-      <article class="ui-card ui-metric ui-metric--success">
+      <article class="ui-card ui-metric">
         <div class="ui-metric__label">Safe to send</div>
         <div class="ui-metric__value">{{ overview.totals.safeToSend | number }}</div>
         <div class="ui-metric__meta">Valid, no typo flag</div>
       </article>
 
-      <article class="ui-card ui-metric ui-metric--danger">
+      <article class="ui-card ui-metric">
         <div class="ui-metric__label">Do not send</div>
         <div class="ui-metric__value">{{ overview.totals.doNotSend | number }}</div>
         <div class="ui-metric__meta">Invalid, disposable, unsubscribed</div>
       </article>
     </div>
 
-    <nav class="verification-workflow" aria-label="Validation workflow">
+    <nav class="ui-tabs" aria-label="Validation workflow">
       <button type="button" [class.is-active]="activeView === 'gate'" (click)="setActiveView('gate')">
-        <span>Gate</span>
-        <strong>{{ getGateWorkflowCount() | number }}</strong>
+        <span>Overview</span>
+        <strong>{{ getGateWorkflowLabel() }}</strong>
       </button>
       <button type="button" [class.is-active]="activeView === 'recovery'" (click)="setActiveView('recovery')">
-        <span>Recovery</span>
-        <strong>{{ getBounceStatusCount('pending') | number }}</strong>
+        <span>Recoveries</span>
+        <strong>{{ recoveryPendingCount | number }}</strong>
       </button>
       <button type="button" [class.is-active]="activeView === 'external'" (click)="setActiveView('external')">
-        <span>External</span>
-        <strong>{{ zeroBounceCredits.credits === null ? '-' : (zeroBounceCredits.credits | number) }}</strong>
+        <span>ZeroBounce</span>
+        <strong>{{ externalCredits === null ? '-' : (externalCredits | number) }}</strong>
       </button>
       <button type="button" [class.is-active]="activeView === 'audit'" (click)="setActiveView('audit')">
-        <span>Audit</span>
+        <span>Suppression</span>
         <strong>{{ overview.totals.doNotSend | number }}</strong>
       </button>
     </nav>
 
-    <ng-container *ngIf="activeView === 'gate'">
-      <div class="verification-page__control-grid">
-      <article class="ui-card verification-panel verification-panel--primary">
-        <div class="ui-card__header">
-          <div>
-            <h2 class="ui-card__title">Intake gate</h2>
-            <p class="ui-card__subtitle">Emails accepted into the system before final send eligibility</p>
-          </div>
-          <span class="ui-badge ui-badge--success">Connected</span>
-        </div>
-        <div class="ui-card__body">
-          <div class="verification-flow">
-            <div>
-              <span>Blocked</span>
-              <strong>{{ overview.totals.doNotSend | number }}</strong>
-            </div>
-            <div>
-              <span>Typo review</span>
-              <strong>{{ overview.totals.typoReview | number }}</strong>
-            </div>
-            <div>
-              <span>Risk/review</span>
-              <strong>{{ overview.totals.riskyOrReview | number }}</strong>
-            </div>
-            <div>
-              <span>Bounces</span>
-              <strong>{{ overview.totals.bounceInvalid | number }}</strong>
-            </div>
-          </div>
-        </div>
-      </article>
+    <app-verification-overview
+      *ngIf="activeView === 'gate'"
+      [totals]="overview.totals"
+      [queue]="queue"
+      [typoScanJob]="typoScanJob"
+      [actionLoading]="actionLoading"
+      (refreshRequested)="refreshQueue()"
+      (validationRequested)="startPendingValidation($event)"
+    ></app-verification-overview>
 
-      <article class="ui-card verification-panel">
-        <div class="ui-card__header">
-          <div>
-            <h2 class="ui-card__title">Verification queue</h2>
-            <p class="ui-card__subtitle">Internal syntax, DNS, SMTP and filter checks</p>
-          </div>
-          <span class="ui-badge" [ngClass]="queue.failed > 0 ? 'ui-badge--danger' : 'ui-badge--success'">
-            {{ queue.failed > 0 ? 'Failed jobs' : 'Healthy' }}
-          </span>
-        </div>
-        <div class="ui-card__body">
-          <div class="verification-queue">
-            <div>
-              <span>Waiting</span>
-              <strong>{{ queue.waiting | number }}</strong>
-            </div>
-            <div>
-              <span>Active</span>
-              <strong>{{ queue.active | number }}</strong>
-            </div>
-            <div>
-              <span>Failed</span>
-              <strong>{{ queue.failed | number }}</strong>
-            </div>
-          </div>
-          <div class="ui-progress" aria-label="Verification queue pressure">
-            <div class="ui-progress__bar" [style.width.%]="getQueuePressure()"></div>
-          </div>
-          <div class="verification-actions">
-            <label class="ui-field">
-              <span class="ui-label">Rows</span>
-              <input class="ui-input" type="number" min="1" max="50000" [(ngModel)]="validationLimit" />
-            </label>
-            <label class="verification-checkbox">
-              <input type="checkbox" [(ngModel)]="skipSmtp" />
-              <span>Skip SMTP</span>
-            </label>
-            <button class="ui-button" type="button" (click)="refreshQueue()" [disabled]="actionLoading !== ''">
-              Reload queue
-            </button>
-            <button
-              class="ui-button ui-button--primary"
-              type="button"
-              (click)="startPendingValidation()"
-              [disabled]="actionLoading !== '' || overview.totals.pendingValidation === 0"
-            >
-              <span class="ui-spinner ui-spinner--button" *ngIf="actionLoading === 'validation'" aria-hidden="true"></span>
-              Validate pending
-            </button>
-          </div>
-        </div>
-      </article>
+    <app-verification-suppression
+      *ngIf="activeView === 'audit'"
+      [overview]="overview"
+      [suppression]="suppressionOverview"
+      [reasonRows]="doNotSendReasonRows"
+      [sourceRows]="doNotSendSourceRows"
+      [elasticRows]="elasticEventStatusRows"
+      [gmailRows]="gmailSignalRows"
+    ></app-verification-suppression>
 
-      <article class="ui-card verification-panel">
-        <div class="ui-card__header">
-          <div>
-            <h2 class="ui-card__title">Typo scan</h2>
-            <p class="ui-card__subtitle">Full-list scanner status</p>
-          </div>
-          <span class="ui-badge" [ngClass]="typoScanJob?.state === 'active' ? 'ui-badge--pending' : 'ui-badge--info'">
-            {{ getTypoScanLabel() }}
-          </span>
-        </div>
-        <div class="ui-card__body">
-          <div class="verification-typo-stats">
-            <div>
-              <span>Emails scanned</span>
-              <strong>{{ getTypoScanCount('emails', 'scanned') | number }}</strong>
-              <small>{{ getTypoScanCount('emails', 'matches') | number }} matches</small>
-            </div>
-            <div>
-              <span>Customers scanned</span>
-              <strong>{{ getTypoScanCount('customers', 'scanned') | number }}</strong>
-              <small>{{ getTypoScanCount('customers', 'matches') | number }} matches</small>
-            </div>
-          </div>
-        </div>
-      </article>
-    </div>
+    <app-verification-recovery
+      *ngIf="activeView === 'recovery'"
+      [refreshToken]="recoveryRefreshToken"
+      (pendingCountChange)="recoveryPendingCount = $event"
+      (externalQueueChanged)="invalidateExternalQueue()"
+    ></app-verification-recovery>
+    <app-verification-external
+      *ngIf="activeView === 'external'"
+      [refreshToken]="externalRefreshToken"
+      (creditsChange)="externalCredits = $event"
+      (overviewChanged)="refreshOverviewTotals()"
+    ></app-verification-external>
 
-    <article class="ui-card verification-suppression">
-      <div class="ui-card__header">
-        <div>
-          <h2 class="ui-card__title">Suppression & delivery signals</h2>
-          <p class="ui-card__subtitle">Do-not-send state from Gmail, Elastic Email and manual quality decisions</p>
-        </div>
-        <span class="ui-badge" [ngClass]="suppressionOverview.totals.elasticDoNotSendRows > 0 ? 'ui-badge--pending' : 'ui-badge--info'">
-          Elastic {{ suppressionOverview.totals.elasticDoNotSendRows | number }}
-        </span>
-      </div>
-
-      <div class="ui-card__body">
-        <div class="verification-suppression__metrics">
-          <div>
-            <span>Do not send</span>
-            <strong>{{ suppressionOverview.totals.doNotSend | number }}</strong>
-            <small>{{ getElasticDoNotSendShare() }}% Elastic source</small>
-          </div>
-          <div>
-            <span>Elastic suppression</span>
-            <strong>{{ suppressionOverview.totals.elasticSuppressionRows | number }}</strong>
-            <small>Created from unknown negative events</small>
-          </div>
-          <div>
-            <span>Bounce after unsubscribe</span>
-            <strong>{{ suppressionOverview.totals.bounceAfterUnsubscribe | number }}</strong>
-            <small>Winback blocked by deliverability</small>
-          </div>
-          <div>
-            <span>Gmail signals</span>
-            <strong>{{ getGmailSignalTotal() | number }}</strong>
-            <small>Bounce, unsubscribe and abuse</small>
-          </div>
-          <div>
-            <span>Elastic events</span>
-            <strong>{{ suppressionOverview.totals.elasticEvents | number }}</strong>
-            <small>Provider evidence stored</small>
-          </div>
-        </div>
-
-        <div class="verification-suppression__columns">
-          <section>
-            <h3>Do-not-send reasons</h3>
-            <div class="verification-breakdown" *ngIf="doNotSendReasonRows.length > 0">
-              <div *ngFor="let row of doNotSendReasonRows">
-                <span>{{ formatMapLabel(row.key) }}</span>
-                <strong>{{ row.count | number }}</strong>
-              </div>
-            </div>
-            <div class="ui-empty" *ngIf="doNotSendReasonRows.length === 0">No suppression reasons yet.</div>
-          </section>
-
-          <section>
-            <h3>Validation sources</h3>
-            <div class="verification-breakdown" *ngIf="doNotSendSourceRows.length > 0">
-              <div *ngFor="let row of doNotSendSourceRows">
-                <span>{{ formatMapLabel(row.key) }}</span>
-                <strong>{{ row.count | number }}</strong>
-              </div>
-            </div>
-            <div class="ui-empty" *ngIf="doNotSendSourceRows.length === 0">No source data yet.</div>
-          </section>
-
-          <section>
-            <h3>Elastic statuses</h3>
-            <div class="verification-breakdown" *ngIf="elasticEventStatusRows.length > 0">
-              <div *ngFor="let row of elasticEventStatusRows">
-                <span>{{ formatMapLabel(row.key) }}</span>
-                <strong>{{ row.count | number }}</strong>
-              </div>
-            </div>
-            <div class="ui-empty" *ngIf="elasticEventStatusRows.length === 0">No Elastic events loaded.</div>
-          </section>
-
-          <section>
-            <h3>Gmail categories</h3>
-            <div class="verification-breakdown" *ngIf="gmailSignalRows.length > 0">
-              <div *ngFor="let row of gmailSignalRows">
-                <span>{{ formatMapLabel(row.key) }}</span>
-                <strong>{{ row.count | number }}</strong>
-              </div>
-            </div>
-            <div class="ui-empty" *ngIf="gmailSignalRows.length === 0">No Gmail suppression signals.</div>
-          </section>
-        </div>
-      </div>
-    </article>
-    </ng-container>
-
-    <article class="ui-card verification-bounce" *ngIf="activeView === 'recovery'">
-      <div class="ui-card__header">
-        <div>
-          <h2 class="ui-card__title">Bounce recovery</h2>
-          <p class="ui-card__subtitle">Mail-daemon failures, Elastic bounces and recoverable customer typos</p>
-        </div>
-        <span class="ui-badge" [ngClass]="getBounceStatusCount('pending') > 0 ? 'ui-badge--pending' : 'ui-badge--success'">
-          {{ getBounceStatusCount('pending') | number }} pending
-        </span>
-      </div>
-
-      <div class="ui-card__body">
-        <div class="verification-bounce__metrics">
-          <div>
-            <span>Pending</span>
-            <strong>{{ getBounceStatusCount('pending') | number }}</strong>
-          </div>
-          <div>
-            <span>Approved</span>
-            <strong>{{ getBounceStatusCount('approved') | number }}</strong>
-          </div>
-          <div>
-            <span>Ignored</span>
-            <strong>{{ getBounceStatusCount('ignored') | number }}</strong>
-          </div>
-          <div>
-            <span>Name typo</span>
-            <strong>{{ getBounceReasonCount('name_localpart_typo') | number }}</strong>
-          </div>
-          <div>
-            <span>Domain typo</span>
-            <strong>{{ getBounceReasonCount('domain_typo') | number }}</strong>
-          </div>
-        </div>
-
-        <div class="verification-bounce__toolbar">
-          <div class="verification-segmented" role="group" aria-label="Bounce status">
-            <button type="button" [class.is-active]="bounceStatus === 'pending'" (click)="setBounceStatus('pending')">
-              Pending {{ getBounceStatusCount('pending') | number }}
-            </button>
-            <button type="button" [class.is-active]="bounceStatus === 'approved'" (click)="setBounceStatus('approved')">
-              Approved {{ getBounceStatusCount('approved') | number }}
-            </button>
-            <button type="button" [class.is-active]="bounceStatus === 'ignored'" (click)="setBounceStatus('ignored')">
-              Unsafe {{ getBounceStatusCount('ignored') | number }}
-            </button>
-          </div>
-
-          <label class="ui-field verification-bounce__search">
-            <span class="ui-label">Search</span>
-            <input
-              class="ui-input"
-              type="search"
-              placeholder="email, suggestion, customer"
-              [(ngModel)]="bounceSearch"
-              (keyup.enter)="searchBounceRecovery()"
-            />
-          </label>
-
-          <button class="ui-button" type="button" (click)="searchBounceRecovery()" [disabled]="actionLoading !== ''">
-            Search
-          </button>
-          <button class="ui-button" type="button" (click)="refreshBounceRecovery()" [disabled]="actionLoading !== ''">
-            Refresh
-          </button>
-        </div>
-
-        <div class="verification-bounce__table" *ngIf="bounceCandidates.length > 0">
-          <div class="verification-bounce__row verification-bounce__row--head">
-            <span>Bounced</span>
-            <span>Suggestion</span>
-            <span>Evidence</span>
-            <span>Customer</span>
-            <span>Actions</span>
-          </div>
-
-          <div class="verification-bounce__row" *ngFor="let candidate of bounceCandidates; trackBy: trackBounceCandidate">
-            <div>
-              <strong>{{ candidate.bouncedEmail }}</strong>
-              <small>{{ candidate.currentEmailStatus || 'bounce' }} · {{ candidate.bouncedAt || candidate.createdAt | date:'mediumDate' }}</small>
-            </div>
-            <div>
-              <ng-container *ngIf="editingBounceId !== candidate.id">
-                <strong>{{ candidate.suggestedEmail }}</strong>
-                <small>{{ getBounceResolutionLabel(candidate) }}</small>
-              </ng-container>
-              <div class="verification-bounce__edit" *ngIf="editingBounceId === candidate.id">
-                <input
-                  class="ui-input verification-bounce__edit-input"
-                  type="email"
-                  [(ngModel)]="bounceEditEmail"
-                  (keyup.enter)="saveBounceSuggestion(candidate)"
-                />
-                <div class="verification-bounce__edit-actions">
-                  <button
-                    class="ui-button ui-button--sm ui-button--primary"
-                    type="button"
-                    (click)="saveBounceSuggestion(candidate)"
-                    [disabled]="actionLoading !== ''"
-                  >
-                    <span class="ui-spinner ui-spinner--button" *ngIf="actionLoading === 'bounce-edit-' + candidate.id" aria-hidden="true"></span>
-                    Save
-                  </button>
-                  <button
-                    class="ui-button ui-button--sm"
-                    type="button"
-                    (click)="cancelBounceSuggestionEdit()"
-                    [disabled]="actionLoading !== ''"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            </div>
-            <div>
-              <div class="verification-bounce__evidence">
-                <span class="ui-badge" [ngClass]="candidate.confidence === 'high' ? 'ui-badge--success' : 'ui-badge--info'">
-                  {{ candidate.confidence }}
-                </span>
-                <span class="ui-badge ui-badge--muted">{{ getBounceReasonLabel(candidate.reason) }}</span>
-              </div>
-              <small>{{ getBounceSourceLabel(candidate.source) }}</small>
-            </div>
-            <div>
-              <strong>{{ candidate.customerName || '-' }}</strong>
-              <small>
-                <ng-container *ngIf="candidate.customerId">Customer #{{ candidate.customerId }}</ng-container>
-                <ng-container *ngIf="!candidate.customerId && candidate.emailId">Email #{{ candidate.emailId }}</ng-container>
-                <ng-container *ngIf="!candidate.customerId && !candidate.emailId">No linked record</ng-container>
-              </small>
-            </div>
-            <div class="verification-bounce__actions">
-              <button
-                class="ui-button ui-button--sm"
-                type="button"
-                (click)="copyBounceEmail(candidate)"
-                [disabled]="actionLoading !== ''"
-              >
-                Copy
-              </button>
-              <button
-                class="ui-button ui-button--sm ui-button--primary"
-                type="button"
-                *ngIf="candidate.status === 'pending'"
-                (click)="approveBounceCandidate(candidate)"
-                [disabled]="actionLoading !== '' || editingBounceId === candidate.id"
-              >
-                <span class="ui-spinner ui-spinner--button" *ngIf="actionLoading === 'bounce-approve-' + candidate.id" aria-hidden="true"></span>
-                Approve suggestion
-              </button>
-              <button
-                class="ui-button ui-button--sm"
-                type="button"
-                *ngIf="candidate.status === 'pending'"
-                (click)="takeOriginalBounceCandidate(candidate)"
-                [disabled]="actionLoading !== '' || editingBounceId === candidate.id"
-              >
-                <span class="ui-spinner ui-spinner--button" *ngIf="actionLoading === 'bounce-original-' + candidate.id" aria-hidden="true"></span>
-                Take original
-              </button>
-              <button
-                class="ui-button ui-button--sm"
-                type="button"
-                *ngIf="candidate.status === 'pending' && editingBounceId !== candidate.id"
-                (click)="startBounceSuggestionEdit(candidate)"
-                [disabled]="actionLoading !== ''"
-              >
-                Edit
-              </button>
-              <button
-                class="ui-button ui-button--sm ui-button--danger"
-                type="button"
-                *ngIf="candidate.status === 'pending'"
-                (click)="ignoreBounceCandidate(candidate)"
-                [disabled]="actionLoading !== '' || editingBounceId === candidate.id"
-              >
-                Mark unsafe
-              </button>
-              <span class="ui-badge ui-badge--muted" *ngIf="candidate.status !== 'pending'">
-                {{ formatMapLabel(candidate.status) }}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div class="ui-empty" *ngIf="bounceCandidates.length === 0">
-          No bounce recovery candidates for this filter.
-        </div>
-
-        <div class="verification-bounce__pager">
-          <button class="ui-button ui-button--sm" type="button" (click)="moveBouncePage(-1)" [disabled]="bounceOffset === 0 || actionLoading !== ''">
-            Previous
-          </button>
-          <span>{{ getBouncePageLabel() }}</span>
-          <button class="ui-button ui-button--sm" type="button" (click)="moveBouncePage(1)" [disabled]="bounceOffset + bounceLimit >= bounceTotal || actionLoading !== ''">
-            Next
-          </button>
-        </div>
-      </div>
-    </article>
-
-    <article class="ui-card verification-zerobounce" *ngIf="activeView === 'external'">
-      <div class="ui-card__header">
-        <div>
-          <h2 class="ui-card__title">ZeroBounce API</h2>
-          <p class="ui-card__subtitle">Credit-based validation batches with stored submitted rows and responses</p>
-        </div>
-        <div class="verification-card-actions">
-          <button class="ui-button ui-button--sm" type="button" (click)="toggleManualExternalFlow()">
-            {{ showManualExternalFlow ? 'Hide CSV fallback' : 'CSV fallback' }}
-          </button>
-          <span
-            class="ui-badge"
-            [class.ui-badge--success]="zeroBounceCredits.configured && zeroBounceCredits.validKey !== false"
-            [class.ui-badge--pending]="!zeroBounceCredits.configured || zeroBounceCredits.validKey === false"
-          >
-            {{ zeroBounceCredits.configured ? (zeroBounceCredits.credits === null ? 'Configured' : ((zeroBounceCredits.credits | number) + ' credits')) : 'Needs API key' }}
-          </span>
-        </div>
-      </div>
-
-      <div class="ui-card__body">
-        <div class="verification-zerobounce__controls">
-          <label class="ui-field">
-            <span class="ui-label">Segment</span>
-            <select class="ui-select" [(ngModel)]="zeroBounceSegment" (change)="onZeroBounceSegmentChange()">
-              <option value="smtp_failed_internal">Internal SMTP failed</option>
-              <option value="typo_resolved">Recovered typo emails</option>
-              <option value="external_review">External review queue</option>
-            </select>
-          </label>
-
-          <label class="ui-field">
-            <span class="ui-label">Search</span>
-            <input
-              class="ui-input"
-              type="search"
-              [(ngModel)]="zeroBounceSearch"
-              (keyup.enter)="searchZeroBounceQueue()"
-              placeholder="Email or source"
-            />
-          </label>
-
-          <label class="ui-field">
-            <span class="ui-label">Rows per page</span>
-            <select class="ui-select" [(ngModel)]="zeroBouncePageSize" (change)="zeroBouncePage = 1; previewZeroBounceSegment()">
-              <option [ngValue]="10">10</option>
-              <option [ngValue]="25">25</option>
-              <option [ngValue]="50">50</option>
-              <option [ngValue]="100">100</option>
-            </select>
-          </label>
-
-          <div class="verification-zerobounce__actions">
-            <button class="ui-button" type="button" (click)="refreshZeroBounceCredits()" [disabled]="zeroBounceLoading !== ''">
-              <span class="ui-spinner ui-spinner--button" *ngIf="zeroBounceLoading === 'credits'" aria-hidden="true"></span>
-              Check credits
-            </button>
-            <button class="ui-button" type="button" (click)="searchZeroBounceQueue()" [disabled]="zeroBounceLoading !== ''">
-              <span class="ui-spinner ui-spinner--button" *ngIf="zeroBounceLoading === 'preview'" aria-hidden="true"></span>
-              Load queue
-            </button>
-            <button
-              class="ui-button"
-              type="button"
-              (click)="selectZeroBouncePilot()"
-              [disabled]="zeroBounceLoading !== '' || (zeroBouncePreview?.rows?.length || 0) < 5"
-            >
-              Select pilot 5
-            </button>
-            <button
-              class="ui-button ui-button--primary"
-              type="button"
-              (click)="runZeroBounceValidation()"
-              [disabled]="zeroBounceLoading !== '' || !canValidateZeroBounceSelection()"
-            >
-              <span class="ui-spinner ui-spinner--button" *ngIf="zeroBounceLoading === 'run'" aria-hidden="true"></span>
-              Validate selected ({{ getZeroBounceSelectedCount() }})
-            </button>
-          </div>
-        </div>
-
-        <div class="verification-zerobounce__summary" *ngIf="zeroBouncePreview">
-          <div>
-            <span>Total queue</span>
-            <strong>{{ zeroBouncePreview.total | number }}</strong>
-          </div>
-          <div>
-            <span>Selected</span>
-            <strong>{{ getZeroBounceSelectedCount() | number }}</strong>
-          </div>
-          <div>
-            <span>Maximum cost</span>
-            <strong>{{ getZeroBounceSelectedCount() | number }} credits</strong>
-          </div>
-          <div>
-            <span>Available</span>
-            <strong>{{ zeroBounceCredits.credits === null ? '-' : ((zeroBounceCredits.credits | number) + ' credits') }}</strong>
-          </div>
-        </div>
-
-        <div class="verification-zerobounce__preview" *ngIf="zeroBouncePreview?.rows?.length">
-          <div class="verification-zerobounce__row verification-zerobounce__row--head">
-            <input
-              type="checkbox"
-              aria-label="Select all emails on this page"
-              [checked]="isZeroBouncePageSelected()"
-              (change)="toggleZeroBouncePage($any($event.target).checked)"
-            />
-            <span>Original</span>
-            <span>Send to ZeroBounce</span>
-            <span>Status</span>
-            <span>Source</span>
-            <span>Action</span>
-          </div>
-          <div class="verification-zerobounce__row" *ngFor="let row of zeroBouncePreview?.rows">
-            <input
-              type="checkbox"
-              [attr.aria-label]="'Select ' + row.email"
-              [checked]="isZeroBounceRowSelected(row.id)"
-              (change)="toggleZeroBounceRow(row.id, $any($event.target).checked)"
-            />
-            <div>
-              <strong>{{ row.originalEmail }}</strong>
-              <small>#{{ row.id }}</small>
-            </div>
-            <div>
-              <strong>{{ row.email }}</strong>
-              <small>{{ row.originalEmail === row.email ? 'Original address' : 'Corrected address' }}</small>
-            </div>
-            <div>
-              <strong>{{ formatMapLabel(row.verificationStatus) }}</strong>
-              <small>{{ row.doNotSendReason || formatMapLabel(row.sendEligibility) }}</small>
-            </div>
-            <span>{{ row.source || row.lastValidationSource || '-' }}</span>
-            <button
-              class="ui-button ui-button--sm"
-              type="button"
-              (click)="excludeZeroBounceRow(row)"
-              [disabled]="zeroBounceLoading !== ''"
-            >
-              <span class="ui-spinner ui-spinner--button" *ngIf="zeroBounceLoading === 'exclude-' + row.id" aria-hidden="true"></span>
-              Exclude
-            </button>
-          </div>
-        </div>
-
-        <div class="verification-zerobounce__selection" *ngIf="getZeroBounceSelectedCount() > 0">
-          <strong>{{ getZeroBounceSelectedCount() }} selected</strong>
-          <span>Only these checked rows can be submitted.</span>
-          <button class="ui-button ui-button--sm" type="button" (click)="clearZeroBounceSelection()">Clear selection</button>
-        </div>
-
-        <div class="ui-empty" *ngIf="zeroBouncePreview && zeroBouncePreview.rows.length === 0">
-          No eligible emails match this filter.
-        </div>
-
-        <div class="verification-zerobounce__pager" *ngIf="zeroBouncePreview">
-          <button class="ui-button ui-button--sm" type="button" (click)="moveZeroBouncePage(-1)" [disabled]="zeroBouncePage <= 1 || zeroBounceLoading !== ''">
-            Previous
-          </button>
-          <span>{{ getZeroBouncePageLabel() }}</span>
-          <button class="ui-button ui-button--sm" type="button" (click)="moveZeroBouncePage(1)" [disabled]="zeroBouncePage >= getZeroBounceTotalPages() || zeroBounceLoading !== ''">
-            Next
-          </button>
-        </div>
-
-        <div class="verification-breakdown verification-zerobounce__breakdown" *ngIf="getZeroBounceStatusRows().length">
-          <div *ngFor="let row of getZeroBounceStatusRows()">
-            <span>{{ formatMapLabel(row.key) }}</span>
-            <strong>{{ row.count | number }}</strong>
-          </div>
-        </div>
-
-        <div class="verification-batch-audit" *ngIf="externalBatchAudit.length > 0">
-          <div class="verification-batch-audit__header">
-            <h3>ZeroBounce audit</h3>
-            <button class="ui-button ui-button--sm" type="button" (click)="refreshExternalValidationAudit()" [disabled]="zeroBounceLoading !== ''">
-              Refresh audit
-            </button>
-          </div>
-
-          <div class="verification-batch-audit__item" *ngFor="let batch of externalBatchAudit">
-            <div class="verification-batch-audit__title">
-              <div>
-                <strong>#{{ batch.id }} {{ getZeroBounceBatchTitle(batch) }}</strong>
-                <small>{{ formatMapLabel(batch.sourceSegment) }} · {{ batch.createdAt | date:'short' }}</small>
-              </div>
-              <span
-                class="ui-badge"
-                [ngClass]="batch.status === 'completed' ? 'ui-badge--success' : batch.status === 'failed' ? 'ui-badge--danger' : 'ui-badge--pending'"
-              >
-                {{ formatMapLabel(batch.status) }}
-              </span>
-            </div>
-
-            <div class="verification-batch-audit__metrics">
-              <div>
-                <span>Submitted</span>
-                <strong>{{ batch.submittedRecords | number }}</strong>
-              </div>
-              <div>
-                <span>Processed</span>
-                <strong>{{ batch.processedRecords | number }}</strong>
-              </div>
-              <div>
-                <span>Valid</span>
-                <strong>{{ batch.validCount | number }}</strong>
-              </div>
-              <div>
-                <span>Invalid</span>
-                <strong>{{ batch.invalidCount | number }}</strong>
-              </div>
-              <div>
-                <span>Unknown</span>
-                <strong>{{ batch.unknownCount | number }}</strong>
-              </div>
-              <div>
-                <span>Credits before</span>
-                <strong>{{ batch.metadata.creditsBefore === null || batch.metadata.creditsBefore === undefined ? '-' : (batch.metadata.creditsBefore | number) }}</strong>
-              </div>
-            </div>
-
-            <div class="verification-batch-audit__status" *ngIf="getBatchStatusRows(batch).length">
-              <span *ngFor="let row of getBatchStatusRows(batch)">
-                {{ formatMapLabel(row.key) }} {{ row.count | number }}
-              </span>
-            </div>
-
-            <div class="verification-batch-audit__error" *ngIf="batch.errorMessage || batch.metadata.error">
-              {{ batch.errorMessage || batch.metadata.error }}
-            </div>
-
-            <div class="verification-batch-audit__tables">
-              <section>
-                <h4>Submitted rows</h4>
-                <div class="verification-batch-audit__row verification-batch-audit__row--head">
-                  <span>Email</span>
-                  <span>Source</span>
-                </div>
-                <div class="verification-batch-audit__row" *ngFor="let row of batch.submittedRows.slice(0, 10)">
-                  <strong>{{ row.email }}</strong>
-                  <span>{{ row.source || row.sendEligibility || '-' }}</span>
-                </div>
-              </section>
-
-              <section *ngIf="batch.providerResponseRows.length > 0">
-                <h4>Provider response</h4>
-                <div class="verification-batch-audit__row verification-batch-audit__row--head">
-                  <span>Email</span>
-                  <span>Status</span>
-                </div>
-                <div class="verification-batch-audit__row" *ngFor="let row of batch.providerResponseRows.slice(0, 10)">
-                  <strong>{{ getBatchProviderEmail(row) }}</strong>
-                  <span>{{ formatMapLabel(row.status || 'unknown') }}<ng-container *ngIf="row.sub_status"> · {{ formatMapLabel(row.sub_status) }}</ng-container></span>
-                </div>
-              </section>
-            </div>
-          </div>
-        </div>
-        <div class="ui-empty" *ngIf="externalBatchAudit.length === 0">
-          No ZeroBounce batches stored yet.
-        </div>
-      </div>
-    </article>
-
-    <article class="ui-card verification-recovery-export" *ngIf="activeView === 'external' && showManualExternalFlow">
-      <div class="ui-card__header">
-        <div>
-          <h2 class="ui-card__title">Manual CSV fallback</h2>
-          <p class="ui-card__subtitle">Export recovered typo emails and import provider results when API flow is not used</p>
-        </div>
-        <span class="ui-badge ui-badge--pending">External check</span>
-      </div>
-
-      <div class="ui-card__body">
-        <div class="verification-recovery-export__controls">
-          <label class="ui-field">
-            <span class="ui-label">Segment</span>
-            <select class="ui-select" [(ngModel)]="recoveryExportSegment" (change)="onRecoveryExportSegmentChange()">
-              <option value="recovery_all">All approved recovery</option>
-              <option value="recovery_domain_typo">Domain typo recovery</option>
-              <option value="recovery_name_typo">Name typo recovery</option>
-              <option value="recovery_manual_edit">Manual edits</option>
-            </select>
-          </label>
-
-          <label class="ui-field">
-            <span class="ui-label">Batch</span>
-            <input class="ui-input" type="number" min="1" [(ngModel)]="recoveryExportBatch" />
-          </label>
-
-          <label class="ui-field">
-            <span class="ui-label">Rows</span>
-            <input class="ui-input" type="number" min="1" max="1000" [(ngModel)]="recoveryExportLimit" />
-          </label>
-
-          <div class="verification-recovery-export__actions">
-            <button class="ui-button" type="button" (click)="loadRecoveryExportPreview()" [disabled]="recoveryExportLoading || actionLoading !== ''">
-              <span class="ui-spinner ui-spinner--button" *ngIf="recoveryExportLoading" aria-hidden="true"></span>
-              Preview
-            </button>
-            <button class="ui-button ui-button--primary" type="button" (click)="downloadRecoveryExportCsv()" [disabled]="recoveryExportDownloading || actionLoading !== ''">
-              <span class="ui-spinner ui-spinner--button" *ngIf="recoveryExportDownloading" aria-hidden="true"></span>
-              Download CSV
-            </button>
-          </div>
-        </div>
-
-        <div class="verification-recovery-export__summary" *ngIf="recoveryExportPreview">
-          <div>
-            <span>Segment</span>
-            <strong>{{ getRecoveryExportSegmentLabel(recoveryExportPreview.segment) }}</strong>
-          </div>
-          <div>
-            <span>Total</span>
-            <strong>{{ recoveryExportPreview.total | number }}</strong>
-          </div>
-          <div>
-            <span>Batch</span>
-            <strong>{{ recoveryExportPreview.batch }} / {{ recoveryExportPreview.totalBatches || 1 }}</strong>
-          </div>
-          <div>
-            <span>Preview rows</span>
-            <strong>{{ recoveryExportPreview.rows.length | number }}</strong>
-          </div>
-        </div>
-
-        <div class="verification-recovery-export__preview" *ngIf="recoveryExportPreview?.rows?.length">
-          <div class="verification-recovery-export__row verification-recovery-export__row--head">
-            <span>Email</span>
-            <span>Original</span>
-            <span>Reason</span>
-            <span>Eligibility</span>
-          </div>
-          <div class="verification-recovery-export__row" *ngFor="let row of recoveryExportPreview?.rows?.slice(0, 12)">
-            <div>
-              <strong>{{ row.email }}</strong>
-              <small>{{ row.exportDomain }}</small>
-            </div>
-            <div>
-              <strong>{{ row.originalEmail }}</strong>
-              <small>Email #{{ row.emailId }}</small>
-            </div>
-            <div>
-              <strong>{{ formatMapLabel(row.recoveryReason || row.segment) }}</strong>
-              <small>{{ row.recoveryConfidence || row.recoverySource || '-' }}</small>
-            </div>
-            <div>
-              <strong>{{ formatMapLabel(row.sendEligibility || row.verificationStatus) }}</strong>
-              <small>{{ row.doNotSendReason || row.verificationStatus }}</small>
-            </div>
-          </div>
-        </div>
-
-        <div class="verification-external-import">
-          <div class="verification-external-import__header">
-            <div>
-              <h3>External result import</h3>
-              <p>Paste the checked CSV result, preview it, then apply status changes.</p>
-            </div>
-          </div>
-
-          <div class="verification-external-import__controls">
-            <label class="ui-field">
-              <span class="ui-label">Provider</span>
-              <select class="ui-select" [(ngModel)]="externalImportProvider">
-                <option value="zerobounce">ZeroBounce</option>
-                <option value="neverbounce">NeverBounce</option>
-              </select>
-            </label>
-
-            <label class="ui-field verification-external-import__csv">
-              <span class="ui-label">Result CSV</span>
-              <textarea
-                class="ui-textarea"
-                rows="8"
-                [(ngModel)]="externalImportCsv"
-                placeholder="email,status&#10;client@gmail.com,valid"
-              ></textarea>
-            </label>
-
-            <div class="verification-recovery-export__actions">
-              <button class="ui-button" type="button" (click)="previewExternalResultImport()" [disabled]="externalImportLoading">
-                <span class="ui-spinner ui-spinner--button" *ngIf="externalImportLoading" aria-hidden="true"></span>
-                Preview import
-              </button>
-              <button class="ui-button ui-button--primary" type="button" (click)="applyExternalResultImport()" [disabled]="externalImportLoading || !externalImportPreview">
-                Apply import
-              </button>
-            </div>
-          </div>
-
-          <div class="verification-recovery-export__summary" *ngIf="externalImportPreview">
-            <div>
-              <span>Matched</span>
-              <strong>{{ externalImportPreview.matched | number }}</strong>
-            </div>
-            <div>
-              <span>Missing</span>
-              <strong>{{ externalImportPreview.missing | number }}</strong>
-            </div>
-            <div>
-              <span>Updated</span>
-              <strong>{{ externalImportPreview.updated | number }}</strong>
-            </div>
-            <div>
-              <span>Mode</span>
-              <strong>{{ externalImportPreview.dryRun ? 'Preview' : 'Applied' }}</strong>
-            </div>
-          </div>
-
-          <div class="verification-breakdown verification-external-import__breakdown" *ngIf="getExternalImportStatusRows().length">
-            <div *ngFor="let row of getExternalImportStatusRows()">
-              <span>{{ formatMapLabel(row.key) }}</span>
-              <strong>{{ row.count | number }}</strong>
-            </div>
-          </div>
-        </div>
-      </div>
-    </article>
-
-    <div class="ui-grid ui-grid--two" *ngIf="activeView === 'audit'">
-      <article class="ui-card">
-        <div class="ui-card__header">
-          <div>
-            <h2 class="ui-card__title">Status map</h2>
-            <p class="ui-card__subtitle">Current verification distribution</p>
-          </div>
-        </div>
-        <div class="ui-card__body verification-status-grid">
-          <div *ngFor="let status of ['pending', 'valid', 'risky', 'invalid', 'disposable', 'unsubscribed', 'unknown']">
-            <span>{{ status }}</span>
-            <strong>{{ getStatusCount(status) | number }}</strong>
-          </div>
-        </div>
-      </article>
-
-      <article class="ui-card">
-        <div class="ui-card__header">
-          <div>
-            <h2 class="ui-card__title">Public mailbox batches</h2>
-            <p class="ui-card__subtitle">Romania-focused mailbox providers for NeverBounce cleanup</p>
-          </div>
-        </div>
-        <div class="ui-card__body verification-domains">
-          <div class="verification-domain" *ngFor="let domain of overview.topCommercialDomains">
-            <div>
-              <strong>{{ domain.domain }}</strong>
-              <span>{{ domain.count | number }} total · {{ domain.pendingValidation | number }} pending · {{ domain.validated | number }} valid</span>
-            </div>
-            <button class="ui-button ui-button--sm" type="button" (click)="downloadDomainBatch(domain.domain)">
-              CSV
-            </button>
-          </div>
-
-          <div class="ui-empty" *ngIf="overview.topCommercialDomains.length === 0">
-            No public mailbox domains loaded.
-          </div>
-        </div>
-      </article>
-    </div>
   </ng-container>
 </section>

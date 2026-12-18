@@ -9,6 +9,7 @@ import { EmailsService } from './emails.service';
 describe('EmailsService', () => {
   let service: EmailsService;
   let emailRepository: {
+    find: jest.Mock;
     findOne: jest.Mock;
     findOneOrFail: jest.Mock;
     update: jest.Mock;
@@ -25,6 +26,7 @@ describe('EmailsService', () => {
 
   beforeEach(() => {
     emailRepository = {
+      find: jest.fn().mockResolvedValue([]),
       findOne: jest.fn(),
       findOneOrFail: jest.fn(),
       update: jest.fn().mockResolvedValue({ affected: 1 }),
@@ -166,5 +168,45 @@ describe('EmailsService', () => {
       typoResolutionStatus: 'accepted',
       typoResolvedEmail: 'maria@gmail.com',
     })).toBe('maria@gmail.com');
+  });
+
+  it('records order provenance on pre-existing emails without burning auto-increment IDs or setting consentGiven=true', async () => {
+    emailRepository.find.mockResolvedValue([
+      { id: 42, email: 'existing@gmail.com' },
+    ]);
+    emailRepository.findOne.mockResolvedValue(null);
+    emailRepository.save.mockResolvedValue({ id: 99, email: 'newbuyer@gmail.com' });
+    emailSourceRepository.findOne.mockResolvedValue(null);
+
+    const result = await service.bulkCreate(
+      [
+        { email: 'Existing@Gmail.com', firstName: 'Ion' },
+        { email: 'NewBuyer@Gmail.com', firstName: 'Ana' },
+      ],
+      ImportSourceType.INVENTORYPAL_ORDER,
+      'supplikit_order_55102',
+    );
+
+    expect(result).toEqual({ imported: 1, duplicates: 1, errors: 0 });
+    expect(emailRepository.save).toHaveBeenCalledTimes(1);
+    expect(emailSourceRepository.save).toHaveBeenCalledTimes(2);
+    expect(emailSourceRepository.save).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        emailId: 42,
+        sourceType: ImportSourceType.INVENTORYPAL_ORDER,
+        sourceIdentifier: 'supplikit_order_55102',
+        consentGiven: false,
+      }),
+    );
+    expect(emailSourceRepository.save).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        emailId: 99,
+        sourceType: ImportSourceType.INVENTORYPAL_ORDER,
+        sourceIdentifier: 'supplikit_order_55102',
+        consentGiven: false,
+      }),
+    );
   });
 });

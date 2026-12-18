@@ -1,3 +1,4 @@
+import { GmailScanControl, GmailScanPaused } from './gmail-scan-control.service';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Not, MoreThan, IsNull } from 'typeorm';
@@ -14,7 +15,14 @@ import { FilterValidator } from '../../email-verification/validators/filter.vali
 import { SendEligibilityService } from '../../emails/services/send-eligibility.service';
 import { BounceRecoveryService } from '../../email-verification/services/bounce-recovery.service';
 
-export interface GmailScanResult {
+export interface GmailRequestCounts {
+  listRequests?: number;
+  metadataRequests?: number;
+  fullRequests?: number;
+  alreadyProcessed?: number;
+}
+
+export interface GmailScanResult extends GmailRequestCounts {
   scanned: number;
   unsubscribeDetected: number;
   bounceDetected: number;
@@ -24,7 +32,7 @@ export interface GmailScanResult {
   nextPageToken?: string;
 }
 
-export interface OrderScanResult {
+export interface OrderScanResult extends GmailRequestCounts {
   scanned: number;
   ordersDetected: number;
   updated: number;
@@ -33,7 +41,7 @@ export interface OrderScanResult {
   nextPageToken?: string;
 }
 
-export interface AbuseScanResult {
+export interface AbuseScanResult extends GmailRequestCounts {
   scanned: number;
   abuseDetected: number;
   updated: number;
@@ -42,7 +50,7 @@ export interface AbuseScanResult {
   nextPageToken?: string;
 }
 
-export interface SmartGmailScanResult {
+export interface SmartGmailScanResult extends GmailRequestCounts {
   scanned: number;
   bodyFetched: number;
   llmAnalyzed: number;
@@ -97,6 +105,13 @@ interface GmailMessageContext {
   snippet: string;
 }
 
+export interface GmailPageCheckpoint {
+  messages: Array<{ id: string }>;
+  nextPageToken?: string;
+  position: number;
+  result: any;
+}
+
 interface SmartGmailScanOptions {
   maxResults?: number;
   daysBack?: number;
@@ -105,6 +120,8 @@ interface SmartGmailScanOptions {
   autoUpdate?: boolean;
   pageToken?: string;
   includeSpamTrash?: boolean;
+  checkpoint?: GmailPageCheckpoint;
+  saveCheckpoint?: (checkpoint: GmailPageCheckpoint) => Promise<void>;
 }
 
 @Injectable()
@@ -431,7 +448,7 @@ export class GmailService {
       throw new Error(`Invalid Gmail query date: ${value}`);
     }
 
-    return date.toISOString().split('T')[0].replace(/-/g, '/');
+    return String(Math.floor(date.getTime() / 1000));
   }
 
   private buildSmartScanQuery(options: SmartGmailScanOptions = {}): string {
@@ -537,8 +554,20 @@ export class GmailService {
     private readonly filterValidator: FilterValidator,
     private readonly sendEligibilityService: SendEligibilityService,
     private readonly bounceRecoveryService: BounceRecoveryService,
+    private readonly scanControl: GmailScanControl,
   ) {
     this.initializeOAuth2();
+  }
+
+  private guardedGmail(counts: GmailRequestCounts = {}) {
+    const attempt = (kind: string) => () => { counts[kind] = (counts[kind] || 0) + 1; };
+    const gmail = google.gmail({ version: 'v1', auth: this.oauth2Client });
+    const messages = gmail.users.messages;
+    const list = messages.list.bind(messages);
+    const get = messages.get.bind(messages);
+    messages.list = ((params: any) => this.scanControl.request('list', () => list(params, { retry: false }), attempt('listRequests'))) as any;
+    messages.get = ((params: any) => this.scanControl.request(params.format === 'metadata' ? 'metadata' : 'full', () => get(params, { retry: false }), attempt(params.format === 'metadata' ? 'metadataRequests' : 'fullRequests'))) as any;
+    return gmail;
   }
 
   /**
@@ -609,34 +638,7 @@ export class GmailService {
    * Handle rate limit error with exponential backoff
    */
   private async handleRateLimitError(error: any): Promise<void> {
-    const isRateLimitError =
-      error.code === 429 ||
-      (error.code === 403 && error.message?.includes('rateLimitExceeded'));
-
-    if (isRateLimitError) {
-      this.rateLimitConfig.consecutiveErrors++;
-      this.rateLimitConfig.currentDelayMs = Math.min(
-        this.rateLimitConfig.currentDelayMs * this.rateLimitConfig.backoffMultiplier,
-        this.rateLimitConfig.maxDelayMs
-      );
-
-      this.logger.warn(
-        `Rate limit hit! Backing off to ${this.rateLimitConfig.currentDelayMs}ms delay ` +
-        `(consecutive errors: ${this.rateLimitConfig.consecutiveErrors})`
-      );
-
-      // If too many consecutive errors, reset to base delay and wait longer
-      if (this.rateLimitConfig.consecutiveErrors >= this.rateLimitConfig.maxConsecutiveErrors) {
-        this.logger.error('Too many consecutive rate limit errors, resetting and waiting 10s');
-        this.rateLimitConfig.currentDelayMs = this.rateLimitConfig.baseDelayMs;
-        this.rateLimitConfig.consecutiveErrors = 0;
-        await this.sleep(10000);
-      } else {
-        await this.sleep(this.rateLimitConfig.currentDelayMs);
-      }
-    } else {
-      throw error; // Re-throw if not a rate limit error
-    }
+    throw error;
   }
 
   /**
@@ -836,7 +838,7 @@ export class GmailService {
   /**
    * Get authorization URL for OAuth2
    */
-  getAuthUrl(): string {
+  getAuthUrl(state?: string): string {
     const scopes = [
       'https://www.googleapis.com/auth/gmail.readonly',
     ];
@@ -845,6 +847,7 @@ export class GmailService {
       access_type: 'offline',
       scope: scopes,
       prompt: 'consent',
+      ...(state ? { state } : {}),
     });
   }
 
@@ -863,8 +866,16 @@ export class GmailService {
    * Lists message IDs first, reads only metadata for every message, and fetches
    * full body only for messages that can update the database.
    */
-  async scanGmailSmart(options: SmartGmailScanOptions = {}): Promise<SmartGmailScanResult> {
+  scanGmailSmart(options: Parameters<GmailService['scanGmailSmartImpl']>[0] = {} as any): ReturnType<GmailService['scanGmailSmartImpl']> {
+    return this.scanControl.run(() => this.scanControl.withCheckpoint('smart', options, resumed => this.scanGmailSmartImpl(resumed)));
+  }
+
+  private async scanGmailSmartImpl(options: SmartGmailScanOptions = {}): Promise<SmartGmailScanResult> {
     const result: SmartGmailScanResult = {
+      listRequests: 0,
+      metadataRequests: 0,
+      fullRequests: 0,
+      alreadyProcessed: 0,
       scanned: 0,
       bodyFetched: 0,
       llmAnalyzed: 0,
@@ -884,8 +895,10 @@ export class GmailService {
       errors: 0,
     };
 
+    if (options.checkpoint) Object.assign(result, options.checkpoint.result);
+
     try {
-      const gmail = google.gmail({ version: 'v1', auth: this.oauth2Client });
+      const gmail = this.guardedGmail(result);
       const query = this.buildSmartScanQuery(options);
       const maxResultsPerPage = 500;
       const totalMaxResults = options.maxResults || 500;
@@ -896,7 +909,7 @@ export class GmailService {
       this.logger.log(`Starting smart Gmail scan with query: ${query}`);
       this.scanProgressService.updateProgress({ phase: 'smart' });
 
-      do {
+      if (!options.checkpoint) do {
         const pageFetchLimit = Math.min(maxResultsPerPage, totalMaxResults - fetchedCount);
 
         try {
@@ -922,7 +935,28 @@ export class GmailService {
         }
       } while (pageToken && fetchedCount < totalMaxResults);
 
-      for (const message of allMessages) {
+      if (options.checkpoint) {
+        allMessages = options.checkpoint.messages;
+        pageToken = options.checkpoint.nextPageToken;
+      }
+      let position = options.checkpoint?.position || 0;
+      const saveCheckpoint = async () => options.saveCheckpoint?.({
+        messages: allMessages, nextPageToken: pageToken, position, result: { ...result },
+      });
+      await saveCheckpoint();
+
+      for (const message of allMessages.slice(position)) {
+        if (options.autoUpdate !== false && await this.scanControl.processed(message.id, 'smart')) {
+          result.scanned++;
+          result.alreadyProcessed = (result.alreadyProcessed || 0) + 1;
+          position++;
+          await saveCheckpoint();
+          continue;
+        }
+        const beforeMessage = JSON.parse(JSON.stringify(result));
+        let paused = false;
+        const errorsBefore = result.errors;
+        let handled = true;
         try {
           await this.applyRateLimit();
           const metadataMessage = await gmail.users.messages.get({
@@ -1133,14 +1167,28 @@ export class GmailService {
             result.ignored.clean++;
           }
         } catch (error) {
+          handled = false;
+          if (error instanceof GmailScanPaused) {
+            paused = true;
+            const { listRequests, metadataRequests, fullRequests } = result;
+            Object.assign(result, beforeMessage, { listRequests, metadataRequests, fullRequests });
+            if (error.rateLimited) result.errors++;
+            throw error;
+          }
           this.logger.error(`Smart scan error for message ${message.id}: ${error.message}`);
           result.errors++;
+        } finally {
+          if (handled && result.errors === errorsBefore && options.autoUpdate !== false) {
+            await this.scanControl.markProcessed(message.id, 'smart');
+          }
+          if (!paused) position++;
+          await saveCheckpoint();
         }
       }
 
       result.nextPageToken = pageToken;
       this.logger.log(
-        `Smart scan complete: ${result.scanned} metadata scanned, ${result.bodyFetched} bodies fetched, ` +
+        `Smart scan complete: ${result.scanned} examined (${result.alreadyProcessed} already processed), ${result.metadataRequests} metadata requests, ${result.fullRequests} full requests, ` +
         `${result.ordersDetected} orders, ${result.unsubscribeDetected} unsubscribes, ` +
         `${result.bounceDetected} bounces, ${result.abuseDetected} abuse, nextPageToken: ${pageToken ? 'yes' : 'no'}`,
       );
@@ -1155,15 +1203,27 @@ export class GmailService {
   /**
    * Scan Gmail inbox for unsubscribe requests and bounced emails
    */
-  async scanGmailForUnsubscribes(
+  scanGmailForUnsubscribes(options: Parameters<GmailService['scanGmailForUnsubscribesImpl']>[0] = {} as any): ReturnType<GmailService['scanGmailForUnsubscribesImpl']> {
+    return this.scanControl.run(() => this.scanControl.withCheckpoint('unsubscribe', options, resumed => this.scanGmailForUnsubscribesImpl(resumed)));
+  }
+
+  private async scanGmailForUnsubscribesImpl(
     options: {
       maxResults?: number;
       daysBack?: number;
+      afterDate?: string;
+      beforeDate?: string;
       autoUpdate?: boolean;
       pageToken?: string;
+      checkpoint?: GmailPageCheckpoint;
+      saveCheckpoint?: (checkpoint: GmailPageCheckpoint) => Promise<void>;
     } = {},
   ): Promise<GmailScanResult> {
     const result: GmailScanResult = {
+      listRequests: 0,
+      metadataRequests: 0,
+      fullRequests: 0,
+      alreadyProcessed: 0,
       scanned: 0,
       unsubscribeDetected: 0,
       bounceDetected: 0,
@@ -1172,13 +1232,14 @@ export class GmailService {
       errors: 0,
     };
 
+    if (options.checkpoint) Object.assign(result, options.checkpoint.result);
+
     try {
-      const gmail = google.gmail({ version: 'v1', auth: this.oauth2Client });
+      const gmail = this.guardedGmail(result);
 
       // Calculate date filter (default: last 90 days)
       const daysBack = options.daysBack || 90;
-      const afterDate = new Date();
-      afterDate.setDate(afterDate.getDate() - daysBack);
+      const afterDate = options.afterDate ? new Date(options.afterDate) : new Date(Date.now() - daysBack * 86400000);
       const afterDateString = afterDate.toISOString().split('T')[0].replace(/-/g, '/');
 
       // Search for potential unsubscribe emails
@@ -1194,7 +1255,7 @@ export class GmailService {
       let fetchedCount = 0;
 
       // Fetch messages with pagination (single batch for queue-based scanning)
-      do {
+      if (!options.checkpoint) do {
         const pageFetchLimit = Math.min(maxResultsPerPage, totalMaxResults - fetchedCount);
 
         try {
@@ -1203,7 +1264,7 @@ export class GmailService {
 
           const response = await gmail.users.messages.list({
             userId: 'me',
-            q: query,
+            q: query + (options.beforeDate ? ` before:${Math.floor(new Date(options.beforeDate).getTime() / 1000)}` : ''),
             maxResults: pageFetchLimit,
             pageToken: pageToken,
           });
@@ -1228,6 +1289,16 @@ export class GmailService {
         }
       } while (pageToken && fetchedCount < totalMaxResults);
 
+      if (options.checkpoint) {
+        allMessages = options.checkpoint.messages;
+        pageToken = options.checkpoint.nextPageToken;
+      }
+      let position = options.checkpoint?.position || 0;
+      const saveCheckpoint = async () => options.saveCheckpoint?.({
+        messages: allMessages, nextPageToken: pageToken, position, result: { ...result },
+      });
+      await saveCheckpoint();
+
       const messages = allMessages;
       this.logger.log(`Found ${messages.length} messages to scan`);
 
@@ -1237,11 +1308,33 @@ export class GmailService {
       this.scanProgressService.updateProgress({ phase: 'unsubscribe' });
 
       // Process each message
-      for (const message of messages) {
+      for (const message of allMessages.slice(position)) {
+        if (options.autoUpdate === true && await this.scanControl.processed(message.id, 'unsubscribe')) {
+          result.scanned++;
+          result.alreadyProcessed = (result.alreadyProcessed || 0) + 1;
+          position++;
+          await saveCheckpoint();
+          continue;
+        }
+        const beforeMessage = JSON.parse(JSON.stringify(result));
+        let paused = false;
+        const errorsBefore = result.errors;
+        let handled = true;
         try {
           // Apply rate limiting before each message fetch
           await this.applyRateLimit();
 
+          const metadata = await gmail.users.messages.get({
+            userId: 'me', id: message.id, format: 'metadata',
+            metadataHeaders: ['From', 'To', 'Subject', 'List-Unsubscribe', 'List-Id', 'Precedence', 'Auto-Submitted'],
+          });
+          const metadataHeaders = metadata.data.payload?.headers || [];
+          if (this.shouldSkipByLabels(metadata.data.labelIds || []) ||
+              this.isMarketingEmailReceived(this.getHeader(metadataHeaders, 'From'), this.getHeader(metadataHeaders, 'To'), metadataHeaders)) {
+            result.scanned++;
+            continue;
+          }
+          await this.applyRateLimit();
           const msg = await gmail.users.messages.get({
             userId: 'me',
             id: message.id,
@@ -1407,8 +1500,22 @@ export class GmailService {
             }
           }
         } catch (error) {
+          handled = false;
+          if (error instanceof GmailScanPaused) {
+            paused = true;
+            const { listRequests, metadataRequests, fullRequests } = result;
+            Object.assign(result, beforeMessage, { listRequests, metadataRequests, fullRequests });
+            if (error.rateLimited) result.errors++;
+            throw error;
+          }
           this.logger.error(`Error processing message ${message.id}: ${error.message}`);
           result.errors++;
+        } finally {
+          if (handled && result.errors === errorsBefore && options.autoUpdate === true) {
+            await this.scanControl.markProcessed(message.id, 'unsubscribe');
+          }
+          if (!paused) position++;
+          await saveCheckpoint();
         }
       }
 
@@ -1572,15 +1679,27 @@ export class GmailService {
   /**
    * Scan Gmail inbox for order/purchase confirmation emails
    */
-  async scanGmailForOrders(
+  scanGmailForOrders(options: Parameters<GmailService['scanGmailForOrdersImpl']>[0] = {} as any): ReturnType<GmailService['scanGmailForOrdersImpl']> {
+    return this.scanControl.run(() => this.scanControl.withCheckpoint('orders', options, resumed => this.scanGmailForOrdersImpl(resumed)));
+  }
+
+  private async scanGmailForOrdersImpl(
     options: {
       maxResults?: number;
       daysBack?: number;
+      afterDate?: string;
+      beforeDate?: string;
       autoUpdate?: boolean;
       pageToken?: string;
+      checkpoint?: GmailPageCheckpoint;
+      saveCheckpoint?: (checkpoint: GmailPageCheckpoint) => Promise<void>;
     } = {},
   ): Promise<OrderScanResult> {
     const result: OrderScanResult = {
+      listRequests: 0,
+      metadataRequests: 0,
+      fullRequests: 0,
+      alreadyProcessed: 0,
       scanned: 0,
       ordersDetected: 0,
       updated: 0,
@@ -1588,13 +1707,14 @@ export class GmailService {
       errors: 0,
     };
 
+    if (options.checkpoint) Object.assign(result, options.checkpoint.result);
+
     try {
-      const gmail = google.gmail({ version: 'v1', auth: this.oauth2Client });
+      const gmail = this.guardedGmail(result);
 
       // Calculate date filter
       const daysBack = options.daysBack || 90;
-      const afterDate = new Date();
-      afterDate.setDate(afterDate.getDate() - daysBack);
+      const afterDate = options.afterDate ? new Date(options.afterDate) : new Date(Date.now() - daysBack * 86400000);
       const afterDateString = afterDate.toISOString().split('T')[0].replace(/-/g, '/');
 
       // Search for order confirmation emails
@@ -1610,7 +1730,7 @@ export class GmailService {
       let fetchedCount = 0;
 
       // Fetch messages with pagination (single batch for queue-based scanning)
-      do {
+      if (!options.checkpoint) do {
         const pageFetchLimit = Math.min(maxResultsPerPage, totalMaxResults - fetchedCount);
 
         try {
@@ -1619,7 +1739,7 @@ export class GmailService {
 
           const response = await gmail.users.messages.list({
             userId: 'me',
-            q: query,
+            q: query + (options.beforeDate ? ` before:${Math.floor(new Date(options.beforeDate).getTime() / 1000)}` : ''),
             maxResults: pageFetchLimit,
             pageToken: pageToken,
           });
@@ -1643,6 +1763,16 @@ export class GmailService {
         }
       } while (pageToken && fetchedCount < totalMaxResults);
 
+      if (options.checkpoint) {
+        allMessages = options.checkpoint.messages;
+        pageToken = options.checkpoint.nextPageToken;
+      }
+      let position = options.checkpoint?.position || 0;
+      const saveCheckpoint = async () => options.saveCheckpoint?.({
+        messages: allMessages, nextPageToken: pageToken, position, result: { ...result },
+      });
+      await saveCheckpoint();
+
       const messages = allMessages;
       this.logger.log(`Found ${messages.length} order messages to scan`);
 
@@ -1650,11 +1780,33 @@ export class GmailService {
       this.scanProgressService.updateProgress({ phase: 'orders' });
 
       // Process each message
-      for (const message of messages) {
+      for (const message of allMessages.slice(position)) {
+        if (options.autoUpdate === true && await this.scanControl.processed(message.id, 'orders')) {
+          result.scanned++;
+          result.alreadyProcessed = (result.alreadyProcessed || 0) + 1;
+          position++;
+          await saveCheckpoint();
+          continue;
+        }
+        const beforeMessage = JSON.parse(JSON.stringify(result));
+        let paused = false;
+        const errorsBefore = result.errors;
+        let handled = true;
         try {
           // Apply rate limiting before each message fetch
           await this.applyRateLimit();
 
+          const metadata = await gmail.users.messages.get({
+            userId: 'me', id: message.id, format: 'metadata',
+            metadataHeaders: ['From', 'To', 'Subject', 'List-Unsubscribe', 'List-Id', 'Precedence', 'Auto-Submitted'],
+          });
+          const metadataHeaders = metadata.data.payload?.headers || [];
+          if (this.shouldSkipByLabels(metadata.data.labelIds || []) ||
+              this.isMarketingEmailReceived(this.getHeader(metadataHeaders, 'From'), this.getHeader(metadataHeaders, 'To'), metadataHeaders)) {
+            result.scanned++;
+            continue;
+          }
+          await this.applyRateLimit();
           const msg = await gmail.users.messages.get({
             userId: 'me',
             id: message.id,
@@ -1741,8 +1893,22 @@ export class GmailService {
             }
           }
         } catch (error) {
+          handled = false;
+          if (error instanceof GmailScanPaused) {
+            paused = true;
+            const { listRequests, metadataRequests, fullRequests } = result;
+            Object.assign(result, beforeMessage, { listRequests, metadataRequests, fullRequests });
+            if (error.rateLimited) result.errors++;
+            throw error;
+          }
           this.logger.error(`Error processing order message ${message.id}: ${error.message}`);
           result.errors++;
+        } finally {
+          if (handled && result.errors === errorsBefore && options.autoUpdate === true) {
+            await this.scanControl.markProcessed(message.id, 'orders');
+          }
+          if (!paused) position++;
+          await saveCheckpoint();
         }
       }
 
@@ -1759,15 +1925,27 @@ export class GmailService {
   /**
    * Scan Gmail inbox for abusive/offensive emails
    */
-  async scanGmailForAbuse(
+  scanGmailForAbuse(options: Parameters<GmailService['scanGmailForAbuseImpl']>[0] = {} as any): ReturnType<GmailService['scanGmailForAbuseImpl']> {
+    return this.scanControl.run(() => this.scanControl.withCheckpoint('abuse', options, resumed => this.scanGmailForAbuseImpl(resumed)));
+  }
+
+  private async scanGmailForAbuseImpl(
     options: {
       maxResults?: number;
       daysBack?: number;
+      afterDate?: string;
+      beforeDate?: string;
       autoUpdate?: boolean;
       pageToken?: string;
+      checkpoint?: GmailPageCheckpoint;
+      saveCheckpoint?: (checkpoint: GmailPageCheckpoint) => Promise<void>;
     } = {},
   ): Promise<AbuseScanResult> {
     const result: AbuseScanResult = {
+      listRequests: 0,
+      metadataRequests: 0,
+      fullRequests: 0,
+      alreadyProcessed: 0,
       scanned: 0,
       abuseDetected: 0,
       updated: 0,
@@ -1775,13 +1953,14 @@ export class GmailService {
       errors: 0,
     };
 
+    if (options.checkpoint) Object.assign(result, options.checkpoint.result);
+
     try {
-      const gmail = google.gmail({ version: 'v1', auth: this.oauth2Client });
+      const gmail = this.guardedGmail(result);
 
       // Calculate date filter
       const daysBack = options.daysBack || 90;
-      const afterDate = new Date();
-      afterDate.setDate(afterDate.getDate() - daysBack);
+      const afterDate = options.afterDate ? new Date(options.afterDate) : new Date(Date.now() - daysBack * 86400000);
       const afterDateString = afterDate.toISOString().split('T')[0].replace(/-/g, '/');
 
       // Get all messages (we'll filter by content patterns)
@@ -1804,7 +1983,7 @@ export class GmailService {
       let fetchedCount = 0;
 
       // Fetch messages with pagination (single batch for queue-based scanning)
-      do {
+      if (!options.checkpoint) do {
         const pageFetchLimit = Math.min(maxResultsPerPage, totalMaxResults - fetchedCount);
 
         try {
@@ -1813,7 +1992,7 @@ export class GmailService {
 
           const response = await gmail.users.messages.list({
             userId: 'me',
-            q: query,
+            q: query + (options.beforeDate ? ` before:${Math.floor(new Date(options.beforeDate).getTime() / 1000)}` : ''),
             maxResults: pageFetchLimit,
             pageToken: pageToken,
           });
@@ -1837,6 +2016,16 @@ export class GmailService {
         }
       } while (pageToken && fetchedCount < totalMaxResults);
 
+      if (options.checkpoint) {
+        allMessages = options.checkpoint.messages;
+        pageToken = options.checkpoint.nextPageToken;
+      }
+      let position = options.checkpoint?.position || 0;
+      const saveCheckpoint = async () => options.saveCheckpoint?.({
+        messages: allMessages, nextPageToken: pageToken, position, result: { ...result },
+      });
+      await saveCheckpoint();
+
       const messages = allMessages;
       this.logger.log(`Found ${messages.length} messages to scan for abuse`);
 
@@ -1844,11 +2033,33 @@ export class GmailService {
       this.scanProgressService.updateProgress({ phase: 'abuse' });
 
       // Process each message
-      for (const message of messages) {
+      for (const message of allMessages.slice(position)) {
+        if (options.autoUpdate === true && await this.scanControl.processed(message.id, 'abuse')) {
+          result.scanned++;
+          result.alreadyProcessed = (result.alreadyProcessed || 0) + 1;
+          position++;
+          await saveCheckpoint();
+          continue;
+        }
+        const beforeMessage = JSON.parse(JSON.stringify(result));
+        let paused = false;
+        const errorsBefore = result.errors;
+        let handled = true;
         try {
           // Apply rate limiting before each message fetch
           await this.applyRateLimit();
 
+          const metadata = await gmail.users.messages.get({
+            userId: 'me', id: message.id, format: 'metadata',
+            metadataHeaders: ['From', 'To', 'Subject', 'List-Unsubscribe', 'List-Id', 'Precedence', 'Auto-Submitted'],
+          });
+          const metadataHeaders = metadata.data.payload?.headers || [];
+          if (this.shouldSkipByLabels(metadata.data.labelIds || []) ||
+              this.isMarketingEmailReceived(this.getHeader(metadataHeaders, 'From'), this.getHeader(metadataHeaders, 'To'), metadataHeaders)) {
+            result.scanned++;
+            continue;
+          }
+          await this.applyRateLimit();
           const msg = await gmail.users.messages.get({
             userId: 'me',
             id: message.id,
@@ -1969,8 +2180,22 @@ export class GmailService {
             }
           }
         } catch (error) {
+          handled = false;
+          if (error instanceof GmailScanPaused) {
+            paused = true;
+            const { listRequests, metadataRequests, fullRequests } = result;
+            Object.assign(result, beforeMessage, { listRequests, metadataRequests, fullRequests });
+            if (error.rateLimited) result.errors++;
+            throw error;
+          }
           this.logger.error(`Error processing message for abuse ${message.id}: ${error.message}`);
           result.errors++;
+        } finally {
+          if (handled && result.errors === errorsBefore && options.autoUpdate === true) {
+            await this.scanControl.markProcessed(message.id, 'abuse');
+          }
+          if (!paused) position++;
+          await saveCheckpoint();
         }
       }
 
@@ -2323,13 +2548,17 @@ export class GmailService {
    * Get sample emails for pattern analysis
    * Returns raw email content (subject + body) for LLM training/testing
    */
-  async getSampleEmails(options: {
+  getSampleEmails(options: Parameters<GmailService['getSampleEmailsImpl']>[0] = {} as any): ReturnType<GmailService['getSampleEmailsImpl']> {
+    return this.scanControl.run(() => this.getSampleEmailsImpl(options));
+  }
+
+  private async getSampleEmailsImpl(options: {
     category: 'orders' | 'unsubscribe' | 'abuse' | 'bounce';
     maxSamples: number;
     daysBack: number;
   }): Promise<Array<{ from: string; subject: string; body: string; date: string }>> {
     try {
-      const gmail = google.gmail({ version: 'v1', auth: this.oauth2Client });
+      const gmail = this.guardedGmail();
 
       // Calculate date filter
       const afterDate = new Date();
@@ -2410,6 +2639,7 @@ export class GmailService {
             date: dateHeader,
           });
         } catch (error) {
+          if (error instanceof GmailScanPaused) throw error;
           this.logger.error(`Error fetching sample message: ${error.message}`);
         }
       }

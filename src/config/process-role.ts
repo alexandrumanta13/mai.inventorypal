@@ -1,6 +1,6 @@
-export type InventoryPalProcessRole = 'api' | 'worker' | 'all';
+export type InventoryPalProcessRole = 'api' | 'worker' | 'import-worker' | 'all';
 
-const VALID_PROCESS_ROLES: InventoryPalProcessRole[] = ['api', 'worker', 'all'];
+const VALID_PROCESS_ROLES: InventoryPalProcessRole[] = ['api', 'worker', 'import-worker', 'all'];
 
 export function getInventoryPalProcessRole(): InventoryPalProcessRole {
   const role = (process.env.INVENTORYPAL_PROCESS_ROLE || 'all').trim().toLowerCase();
@@ -18,4 +18,9 @@ export function shouldRunHttpApi(): boolean {
 export function shouldRunWorkers(): boolean {
   const role = getInventoryPalProcessRole();
   return role === 'worker' || role === 'all';
+}
+
+export function shouldRunImportWorkers(): boolean {
+  const role = getInventoryPalProcessRole();
+  return role === 'import-worker' || role === 'all';
 }

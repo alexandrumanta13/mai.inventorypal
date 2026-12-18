@@ -1,7 +1,6 @@
 <section class="ui-page ui-page--wide import-page">
   <header class="ui-hero">
     <div>
-      <span class="ui-kicker">Data ingestion</span>
       <h1 class="ui-title">Import & Quality</h1>
       <p class="ui-subtitle">
         Bring customers from SuppliKit, WooCommerce and historical files while filtering test addresses before they reach sending lists.
@@ -14,11 +13,11 @@
   </header>
 
   @if (errorMessage) {
-    <div class="ui-error" role="alert">{{ errorMessage }}</div>
+    <div class="ui-notice ui-notice--error" role="alert">{{ errorMessage }}</div>
   }
 
   @if (actionMessage) {
-    <div class="import-page__notice">{{ actionMessage }}</div>
+    <div class="ui-notice" role="status">{{ actionMessage }}</div>
   }
 
   @if (loading) {
@@ -36,13 +35,13 @@
         <div class="ui-metric__meta">Last {{ daysBack }} days in SuppliKit</div>
       </article>
 
-      <article class="ui-card ui-metric ui-metric--success">
+      <article class="ui-card ui-metric">
         <div class="ui-metric__label">Unique customer emails</div>
         <div class="ui-metric__value">{{ overview.uniqueEmails | number }}</div>
         <div class="ui-metric__meta">Candidates for import</div>
       </article>
 
-      <article class="ui-card ui-metric ui-metric--info">
+      <article class="ui-card ui-metric">
         <div class="ui-metric__label">Active jobs</div>
         <div class="ui-metric__value">{{ getRunningJobs() | number }}</div>
         <div class="ui-metric__meta">Pending or running imports</div>
@@ -279,7 +278,7 @@
           </button>
         </div>
 
-        <div class="recoverable-audit__metrics">
+        <div class="ui-stats">
           <div>
             <span>Auto / recovered</span>
             <strong>{{ getAutoQueueRowsCount() | number }}</strong>
@@ -320,47 +319,42 @@
           </div>
         }
 
-        <div class="recoverable-audit__queues" role="tablist" aria-label="Recovery queues">
+        <div class="ui-tabs" role="tablist" aria-label="Recovery queues">
           <button
-            class="recoverable-audit__queue"
             type="button"
-            [class.recoverable-audit__queue--active]="recoverableQueue === 'review'"
+            [class.is-active]="recoverableQueue === 'review'"
             (click)="setRecoverableQueue('review')"
           >
             Review
             <strong>{{ getReviewQueueRowsCount() | number }}</strong>
           </button>
           <button
-            class="recoverable-audit__queue"
             type="button"
-            [class.recoverable-audit__queue--active]="recoverableQueue === 'auto'"
+            [class.is-active]="recoverableQueue === 'auto'"
             (click)="setRecoverableQueue('auto')"
           >
             Auto
             <strong>{{ getAutoQueueRowsCount() | number }}</strong>
           </button>
           <button
-            class="recoverable-audit__queue"
             type="button"
-            [class.recoverable-audit__queue--active]="recoverableQueue === 'validation'"
+            [class.is-active]="recoverableQueue === 'validation'"
             (click)="setRecoverableQueue('validation')"
           >
             Needs validation
             <strong>{{ getExternalValidationQueueRowsCount() | number }}</strong>
           </button>
           <button
-            class="recoverable-audit__queue"
             type="button"
-            [class.recoverable-audit__queue--active]="recoverableQueue === 'ignored'"
+            [class.is-active]="recoverableQueue === 'ignored'"
             (click)="setRecoverableQueue('ignored')"
           >
             Manual ignored
             <strong>{{ getIgnoredQueueRowsCount() | number }}</strong>
           </button>
           <button
-            class="recoverable-audit__queue"
             type="button"
-            [class.recoverable-audit__queue--active]="recoverableQueue === 'all'"
+            [class.is-active]="recoverableQueue === 'all'"
             (click)="setRecoverableQueue('all')"
           >
             All
@@ -369,7 +363,7 @@
         </div>
 
         @if (recoverableRecoveryResult) {
-          <div class="recoverable-audit__recovery-summary">
+          <div class="ui-stats">
             <div>
               <span>{{ recoverableRecoveryResult.dryRun ? 'Preview candidates' : 'Applied candidates' }}</span>
               <strong>{{ recoverableRecoveryResult.candidates | number }}</strong>

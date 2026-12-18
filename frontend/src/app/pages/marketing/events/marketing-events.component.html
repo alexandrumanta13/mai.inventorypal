@@ -1,0 +1,115 @@
+<section class="events-page">
+  <header class="ui-hero">
+    <div>
+      <h1 class="ui-title">Delivery events</h1>
+      <p class="ui-subtitle">Provider evidence, suppression transitions and recipient history.</p>
+    </div>
+    <button class="ui-button" type="button" (click)="load(true)" [disabled]="loading">Refresh</button>
+  </header>
+
+  @if (errorMessage) {
+    <div class="ui-notice ui-notice--error" role="alert">{{ errorMessage }}</div>
+  }
+
+  @if (providerStatus) {
+    <section class="events-page__provider" aria-label="Amazon SES provider status">
+      <div class="events-page__provider-name">
+        <span>Delivery provider</span>
+        <strong>Amazon SES</strong>
+      </div>
+      <span class="events-page__provider-mode">{{ providerStatus.mode }}</span>
+      <dl>
+        <div><dt>Region</dt><dd>{{ providerStatus.region || 'Not configured' }}</dd></div>
+        <div><dt>From</dt><dd>{{ providerStatus.fromEmail || 'Not configured' }}</dd></div>
+        <div><dt>Configuration set</dt><dd>{{ providerStatus.configurationSet || 'Not configured' }}</dd></div>
+        <div><dt>SNS topics</dt><dd>{{ providerStatus.snsTopics }}</dd></div>
+      </dl>
+      <div class="events-page__provider-readiness" [class.events-page__provider-readiness--ready]="providerStatus.readyForSandbox">
+        <strong>{{ providerStatus.readyForSandbox ? 'Sandbox configuration ready' : 'Configuration incomplete' }}</strong>
+        <span>{{ providerStatus.missingConfiguration.length ? providerStatus.missingConfiguration.join(', ') : 'Sending remains disabled in code' }}</span>
+      </div>
+    </section>
+  }
+
+  <section class="ui-stats" aria-label="Delivery event totals">
+    <div><span>Delivery</span><strong>{{ count('delivery') | number }}</strong></div>
+    <div><span>Bounce</span><strong>{{ count('bounce') | number }}</strong></div>
+    <div><span>Complaint</span><strong>{{ count('complaint') | number }}</strong></div>
+    <div><span>Unsubscribe</span><strong>{{ count('unsubscribe') | number }}</strong></div>
+    <div><span>Last 24 hours</span><strong>{{ summary.last24Hours | number }}</strong></div>
+    <div><span>Suppressions applied</span><strong>{{ summary.suppressionsApplied | number }}</strong></div>
+  </section>
+
+  <section class="events-page__toolbar">
+    <label>
+      <span>Event type</span>
+      <select class="ui-select" [(ngModel)]="eventType">
+        <option value="">All events</option>
+        <option value="delivery">Delivery</option>
+        <option value="bounce">Bounce</option>
+        <option value="complaint">Complaint</option>
+        <option value="unsubscribe">Unsubscribe</option>
+      </select>
+    </label>
+    <label>
+      <span>Provider</span>
+      <select class="ui-select" [(ngModel)]="provider">
+        <option value="">All providers</option>
+        <option value="internal">Internal</option>
+        <option value="ses">Amazon SES</option>
+        <option value="sendgrid">SendGrid</option>
+        <option value="elastic_email">Elastic Email</option>
+        <option value="manual">Manual</option>
+      </select>
+    </label>
+    <div class="events-page__toolbar-actions">
+      <button class="ui-button" type="button" (click)="clearFilters()">Clear</button>
+      <button class="ui-button ui-button--primary" type="button" (click)="applyFilters()">Apply filters</button>
+    </div>
+  </section>
+
+  <section class="events-page__ledger">
+    <div class="events-page__ledger-header">
+      <div><h2>Event ledger</h2><span>{{ total | number }} durable events</span></div>
+      <span>Page {{ page | number }}</span>
+    </div>
+    <div class="events-page__table-wrap">
+      <table>
+        <thead>
+          <tr><th>Event</th><th>Recipient</th><th>Provider</th><th>Eligibility transition</th><th>Suppression</th><th>Occurred</th></tr>
+        </thead>
+        <tbody>
+          @if (loading) {
+            <tr><td colspan="6" class="events-page__empty">Loading events...</td></tr>
+          } @else if (events.length === 0) {
+            <tr><td colspan="6" class="events-page__empty">No delivery events recorded.</td></tr>
+          } @else {
+            @for (event of events; track event.id) {
+              <tr>
+                <td>
+                  <span class="events-page__type" [attr.data-type]="event.eventType">{{ label(event.eventType) }}</span>
+                  <small>{{ event.eventSubtype ? label(event.eventSubtype) : event.providerEventId }}</small>
+                </td>
+                <td><strong>{{ event.recipientEmail }}</strong><small>{{ event.campaignId ? 'Campaign #' + event.campaignId : 'No campaign' }}</small></td>
+                <td>{{ label(event.provider) }}</td>
+                <td><strong>{{ transition(event) }}</strong><small>{{ label(event.reasonBefore) }} → {{ label(event.reasonAfter) }}</small></td>
+                <td>
+                  <span class="events-page__suppression" [class.events-page__suppression--applied]="event.suppressionApplied">
+                    {{ event.suppressionApplied ? 'Applied' : 'No change' }}
+                  </span>
+                  @if (event.suppressionReason) { <small>{{ label(event.suppressionReason) }}</small> }
+                </td>
+                <td>{{ event.occurredAt | date: 'medium' }}</td>
+              </tr>
+            }
+          }
+        </tbody>
+      </table>
+    </div>
+    <footer class="events-page__pagination">
+      <button class="ui-button" type="button" (click)="previousPage()" [disabled]="page <= 1 || loading">Previous</button>
+      <span>{{ ((page - 1) * limit + (events.length ? 1 : 0)) | number }}–{{ ((page - 1) * limit + events.length) | number }} of {{ total | number }}</span>
+      <button class="ui-button" type="button" (click)="nextPage()" [disabled]="page * limit >= total || loading">Next</button>
+    </footer>
+  </section>
+</section>

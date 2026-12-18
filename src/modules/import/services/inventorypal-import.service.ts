@@ -1,7 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
+import { MarketingCustomerRecoveryService } from '@modules/marketing/services/marketing-customer-recovery.service';
+import { MarketingConsentService } from '@modules/marketing/services/marketing-consent.service';
+import {
+  MarketingConsentAction,
+  MarketingConsentLegalBasis,
+  MarketingConsentSource,
+} from '@modules/marketing/entities/marketing-consent-event.entity';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
+import { Job, Queue } from 'bullmq';
 import { createConnection, Connection } from 'mysql2/promise';
 import { In, Repository } from 'typeorm';
 import { CustomersService } from '@modules/customers/services/customers.service';
@@ -15,8 +24,16 @@ import { ValidationIntakeGateService } from '@modules/email-verification/service
 import { ImportSourceType, ImportJobSourceType, ImportJobStatus } from '@shared/enums/import-source.enum';
 import { VerificationStatus } from '@shared/enums/verification-status.enum';
 import { ExternalValidationProvider, SendEligibility } from '@shared/enums/email-validation.enum';
+import { shouldRunHttpApi } from '../../../config/process-role';
 import { ImportJob } from '../entities/import-job.entity';
 import { SyncState } from '../entities/sync-state.entity';
+import {
+  getInventoryPalQueueJobId,
+  INVENTORYPAL_IMPORT_JOB,
+  INVENTORYPAL_IMPORT_QUEUE,
+  InventoryPalImportJobData,
+  InventoryPalImportTrigger,
+} from '../queues/inventorypal-import.queue';
 
 interface SyncOrderRow {
   id: number;
@@ -39,6 +56,22 @@ interface SyncOrderRow {
   dateCreated: string | Date;
   firstOrderDate?: string | Date | null;
   lastOrderDate?: string | Date | null;
+}
+
+interface SyncConsentEventRow {
+  orderId: number;
+  authorizedDomainId: number;
+  storeUrl: string | null;
+  storeName: string | null;
+  email: string;
+  orderNumber: string;
+  granted: boolean;
+  policyVersion: string;
+  noticeText: string;
+  occurredAt: string | Date;
+  ipAddress: string | null;
+  userAgent: string | null;
+  sourceEventId: string;
 }
 
 export interface SyncOverview {
@@ -137,10 +170,11 @@ export interface RecoverableMissingEmailRecoveryResult {
 export class InventoryPalImportService {
   private readonly logger = new Logger(InventoryPalImportService.name);
   private readonly syncKey = 'supplikit_customer_orders';
-  private scheduledImportRunning = false;
   private readonly staleJobThresholdMinutes = 120;
 
   constructor(
+    @InjectQueue(INVENTORYPAL_IMPORT_QUEUE)
+    private readonly inventoryPalImportQueue: Queue<InventoryPalImportJobData>,
     @InjectRepository(ImportJob)
     private readonly importJobRepository: Repository<ImportJob>,
     @InjectRepository(SyncState)
@@ -155,6 +189,8 @@ export class InventoryPalImportService {
     private readonly emailsService: EmailsService,
     private readonly sendEligibilityService: SendEligibilityService,
     private readonly validationIntakeGateService: ValidationIntakeGateService,
+    private readonly marketingCustomerRecoveryService: MarketingCustomerRecoveryService,
+    private readonly marketingConsentService: MarketingConsentService,
     private readonly configService: ConfigService,
   ) {}
 
@@ -213,7 +249,12 @@ export class InventoryPalImportService {
     }
   }
 
-  async startInventoryPalImport(options: { daysBack?: number; limit?: number } = {}): Promise<ImportJob> {
+  async startInventoryPalImport(options: {
+    daysBack?: number;
+    limit?: number;
+    trigger?: InventoryPalImportTrigger;
+    delayMs?: number;
+  } = {}): Promise<ImportJob> {
     await this.reconcileStaleImportJobs();
 
     const daysBack = await this.getReconciledDaysBack(
@@ -224,14 +265,40 @@ export class InventoryPalImportService {
       status: ImportJobStatus.PENDING,
     });
 
-    this.processInventoryPalImport(job.id, {
+    const queueData: InventoryPalImportJobData = {
+      importJobId: job.id,
       daysBack,
       limit: this.clampNumber(options.limit, 1, 50000, 5000),
-    }).catch((error) => {
-      this.logger.error(`InventoryPal import job ${job.id} failed: ${error.message}`, error.stack);
-      this.markSyncFailed(job.id, error.message);
-      this.markJobFailed(job.id, error.message);
-    });
+      ...(options.trigger ? { trigger: options.trigger } : {}),
+    };
+
+    try {
+      await this.inventoryPalImportQueue.add(INVENTORYPAL_IMPORT_JOB, queueData, {
+        jobId: getInventoryPalQueueJobId(job.id),
+        attempts: 3,
+        ...(options.delayMs && options.delayMs > 0 ? { delay: options.delayMs } : {}),
+        backoff: {
+          type: 'exponential',
+          delay: 5000,
+        },
+        removeOnComplete: {
+          age: 7 * 24 * 60 * 60,
+          count: 1000,
+        },
+        removeOnFail: {
+          age: 30 * 24 * 60 * 60,
+          count: 1000,
+        },
+      });
+    } catch (error) {
+      await this.markSyncFailed(job.id, `Failed to enqueue InventoryPal import: ${error.message}`);
+      await this.markJobFailed(job.id, `Failed to enqueue InventoryPal import: ${error.message}`);
+      throw error;
+    }
+
+    this.logger.log(
+      `InventoryPal import job ${job.id} queued durably as ${getInventoryPalQueueJobId(job.id)}`,
+    );
 
     return job;
   }
@@ -253,38 +320,61 @@ export class InventoryPalImportService {
       };
     }
 
-    const activeJob = await this.findActiveInventoryPalJob();
-    if (activeJob) {
+    const lockedResult = await this.withWebhookEnqueueLock(async () => {
+      const activeJob = await this.findActiveInventoryPalJob();
+      if (activeJob) {
+        return {
+          accepted: true,
+          skipped: true,
+          reason: 'already_running',
+          jobId: activeJob.id,
+          status: activeJob.status,
+        };
+      }
+
+      const daysBack = this.clampNumber(
+        this.configService.get<string>('INVENTORYPAL_WEBHOOK_IMPORT_DAYS_BACK'),
+        1,
+        30,
+        1,
+      );
+      const limit = this.clampNumber(
+        this.configService.get<string>('INVENTORYPAL_WEBHOOK_IMPORT_LIMIT'),
+        1,
+        50000,
+        5000,
+      );
+      const coalesceDelayMs = this.clampNumber(
+        this.configService.get<string>('INVENTORYPAL_WEBHOOK_COALESCE_DELAY_MS'),
+        0,
+        60000,
+        5000,
+      );
+
+      const job = await this.startInventoryPalImport({
+        daysBack,
+        limit,
+        trigger: 'webhook',
+        delayMs: coalesceDelayMs,
+      });
+
+      return {
+        accepted: true,
+        skipped: false,
+        jobId: job.id,
+        status: job.status,
+      };
+    });
+
+    if (!lockedResult) {
       return {
         accepted: true,
         skipped: true,
-        reason: 'already_running',
-        jobId: activeJob.id,
-        status: activeJob.status,
+        reason: 'enqueue_in_progress',
       };
     }
 
-    const daysBack = this.clampNumber(
-      this.configService.get<string>('INVENTORYPAL_WEBHOOK_IMPORT_DAYS_BACK'),
-      1,
-      30,
-      2,
-    );
-    const limit = this.clampNumber(
-      this.configService.get<string>('INVENTORYPAL_WEBHOOK_IMPORT_LIMIT'),
-      1,
-      50000,
-      5000,
-    );
-
-    const job = await this.startInventoryPalImport({ daysBack, limit });
-
-    return {
-      accepted: true,
-      skipped: false,
-      jobId: job.id,
-      status: job.status,
-    };
+    return lockedResult;
   }
 
   async getRecoverableMissingEmails(options: {
@@ -434,26 +524,30 @@ export class InventoryPalImportService {
     timeZone: 'Europe/Bucharest',
   })
   async handleScheduledInventoryPalImport(): Promise<void> {
+    if (!shouldRunHttpApi()) {
+      return;
+    }
+
+    // Reconcile webhook and manual jobs even when scheduled auto-import is off.
+    await this.reconcileStaleImportJobs();
+
     if (!this.isAutoImportEnabled() || !this.hasSyncSourceConfig()) {
       return;
     }
 
-    await this.reconcileStaleImportJobs();
-
-    if (this.scheduledImportRunning) {
-      this.logger.warn('Skipping scheduled InventoryPal import because the previous run is still active');
+    const activeJob = await this.findActiveInventoryPalJob();
+    if (activeJob) {
+      this.logger.warn(
+        `Skipping scheduled InventoryPal import because job ${activeJob.id} is ${activeJob.status}`,
+      );
       return;
     }
 
-    this.scheduledImportRunning = true;
-
-    const daysBack = await this.getReconciledDaysBack(
-      this.clampNumber(
-        this.configService.get<string>('INVENTORYPAL_AUTO_IMPORT_DAYS_BACK'),
-        1,
-        30,
-        1,
-      ),
+    const daysBack = this.clampNumber(
+      this.configService.get<string>('INVENTORYPAL_AUTO_IMPORT_DAYS_BACK'),
+      1,
+      30,
+      1,
     );
     const limit = this.clampNumber(
       this.configService.get<string>('INVENTORYPAL_AUTO_IMPORT_LIMIT'),
@@ -462,25 +556,21 @@ export class InventoryPalImportService {
       5000,
     );
 
-    const job = await this.importJobRepository.save({
-      sourceType: ImportJobSourceType.INVENTORYPAL,
-      status: ImportJobStatus.PENDING,
-    });
-
     try {
-      await this.processInventoryPalImport(job.id, { daysBack, limit });
+      const job = await this.startInventoryPalImport({
+        daysBack,
+        limit,
+        trigger: 'scheduled',
+      });
+      this.logger.log(`Scheduled InventoryPal import job ${job.id} queued`);
     } catch (error) {
-      this.logger.error(`Scheduled InventoryPal import job ${job.id} failed: ${error.message}`, error.stack);
-      await this.markSyncFailed(job.id, error.message);
-      await this.markJobFailed(job.id, error.message);
-    } finally {
-      this.scheduledImportRunning = false;
+      this.logger.error(`Failed to queue scheduled InventoryPal import: ${error.message}`, error.stack);
     }
   }
 
-  private async processInventoryPalImport(
+  async processInventoryPalImport(
     jobId: number,
-    options: { daysBack: number; limit: number },
+    options: { daysBack: number; limit: number; trigger?: InventoryPalImportTrigger },
   ): Promise<void> {
     if (!this.hasSyncSourceConfig()) {
       throw new Error('InventoryPal SuppliKit API or DB configuration is missing');
@@ -543,6 +633,7 @@ export class InventoryPalImportService {
       seenEmailDomains.add(rowDomainKey);
 
       const existingCustomer = await this.customersService.findByEmail(email);
+      const existingEmailBeforeOrder = await this.emailRepository.findOne({ where: { email } });
       if (existingCustomer) {
         customersUpdated++;
       } else {
@@ -592,7 +683,24 @@ export class InventoryPalImportService {
 
       const updateResult = await this.emailRepository.update({ email }, { customerId: customer.id });
       emailsLinked += updateResult.affected || 0;
-      await this.validationIntakeGateService.queueValidation(email);
+      if (existingEmailBeforeOrder && !existingEmailBeforeOrder.customerId) {
+        await this.markCustomerRecovered({
+          email: existingEmailBeforeOrder,
+          customerId: customer.id,
+          sourceIdentifier,
+          orderReference: row.id,
+          shopDomain: localDomain?.domain_name || this.normalizeHost(row.storeUrl || ''),
+          occurredAt: row.dateCreated,
+          metadata: {
+            authorizedDomainId: row.authorizedDomainId || null,
+            woocommerceOrderId: row.woocommerceOrderId || null,
+            importJobId: jobId,
+          },
+        });
+      }
+      await this.validationIntakeGateService.queueValidation(email, {
+        trigger: 'supplikit_order_import',
+      });
 
       if (processedRecords % 100 === 0) {
         await this.importJobRepository.update(jobId, {
@@ -603,6 +711,8 @@ export class InventoryPalImportService {
         });
       }
     }
+
+    const consentResult = await this.reconcileMarketingConsentEvents(options);
 
     await this.importJobRepository.update(jobId, {
       status: ImportJobStatus.COMPLETED,
@@ -622,26 +732,80 @@ export class InventoryPalImportService {
     });
 
     this.logger.log(
-      `InventoryPal import job ${jobId} completed: ${customersImported} customers created, ${customersUpdated} updated, ${importedEmails} emails created, ${emailsLinked} linked`,
+      `InventoryPal import job ${jobId} completed: ${customersImported} customers created, ${customersUpdated} updated, ${importedEmails} emails created, ${emailsLinked} linked, ${consentResult.recorded} consent events recorded, ${consentResult.duplicates} duplicate consent events, ${consentResult.skipped} consent events skipped`,
     );
 
-    await this.runAutomaticRecoverableEmailGate(jobId, options);
+    if (options.trigger !== 'webhook') {
+      await this.runAutomaticRecoverableEmailGate(jobId, options);
+    }
+  }
+
+  async handleQueuedImportFailure(
+    jobId: number,
+    errorMessage: string,
+    finalAttempt: boolean,
+  ): Promise<void> {
+    if (finalAttempt) {
+      await this.markSyncFailed(jobId, errorMessage);
+      await this.markJobFailed(jobId, errorMessage);
+      return;
+    }
+
+    await this.importJobRepository.update(jobId, {
+      status: ImportJobStatus.PENDING,
+      completedAt: null,
+      errorMessage: `Retry scheduled after worker error: ${errorMessage}`,
+    });
   }
 
   async reconcileStaleImportJobs(thresholdMinutes = this.staleJobThresholdMinutes): Promise<number> {
     const cutoff = new Date(Date.now() - thresholdMinutes * 60 * 1000);
+    const candidates = await this.importJobRepository
+      .createQueryBuilder()
+      .select()
+      .where('status IN (:...statuses)', {
+        statuses: [ImportJobStatus.PENDING, ImportJobStatus.RUNNING],
+      })
+      .andWhere('sourceType = :sourceType', {
+        sourceType: ImportJobSourceType.INVENTORYPAL,
+      })
+      .andWhere('COALESCE(startedAt, createdAt) < :cutoff', { cutoff })
+      .andWhere('completedAt IS NULL')
+      .getMany();
+
+    if (candidates.length === 0) {
+      return 0;
+    }
+
+    const staleJobIds: number[] = [];
+    for (const candidate of candidates) {
+      if (!(await this.hasDurableQueueWork(candidate.id))) {
+        staleJobIds.push(candidate.id);
+      }
+    }
+
+    if (staleJobIds.length === 0) {
+      this.logger.warn(
+        `Kept ${candidates.length} old InventoryPal job(s) active because Redis still owns their work`,
+      );
+      return 0;
+    }
+
     const result = await this.importJobRepository
       .createQueryBuilder()
       .update(ImportJob)
       .set({
         status: ImportJobStatus.FAILED,
         completedAt: new Date(),
-        errorMessage: `Marked failed automatically: stale import job exceeded ${thresholdMinutes} minutes without completion. The API process was likely restarted or interrupted.`,
+        errorMessage: `Marked failed automatically: stale import job exceeded ${thresholdMinutes} minutes without durable queue work.`,
       })
-      .where('status IN (:...statuses)', {
+      .whereInIds(staleJobIds)
+      .andWhere('status IN (:...statuses)', {
         statuses: [ImportJobStatus.PENDING, ImportJobStatus.RUNNING],
       })
-      .andWhere('COALESCE(startedAt, createdAt) < :cutoff', { cutoff })
+      .andWhere('sourceType = :sourceType', {
+        sourceType: ImportJobSourceType.INVENTORYPAL,
+      })
       .andWhere('completedAt IS NULL')
       .execute();
 
@@ -655,6 +819,35 @@ export class InventoryPalImportService {
     }
 
     return affected;
+  }
+
+  private async hasDurableQueueWork(importJobId: number): Promise<boolean> {
+    let queueJob: Job<InventoryPalImportJobData> | undefined;
+
+    try {
+      queueJob = await this.inventoryPalImportQueue.getJob(
+        getInventoryPalQueueJobId(importJobId),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Could not inspect durable queue state for InventoryPal import ${importJobId}: ${error.message}`,
+      );
+      return true;
+    }
+
+    if (!queueJob) {
+      return false;
+    }
+
+    try {
+      const state = await queueJob.getState();
+      return ['active', 'waiting', 'delayed', 'prioritized', 'waiting-children'].includes(state);
+    } catch (error) {
+      this.logger.warn(
+        `Could not read durable queue job state for InventoryPal import ${importJobId}: ${error.message}`,
+      );
+      return true;
+    }
   }
 
   private async getOrCreateSyncState(): Promise<SyncState> {
@@ -718,22 +911,30 @@ export class InventoryPalImportService {
     const state = await this.getOrCreateSyncState();
     const overlapDays = this.getReconciliationOverlapDays();
     const maxRecoveryDays = this.getReconciliationMaxDays();
-
-    if (!state.lastSuccessfulSyncAt) {
-      return this.clampNumber(requestedDaysBack, 1, maxRecoveryDays, requestedDaysBack);
-    }
-
-    const msPerDay = 24 * 60 * 60 * 1000;
-    const elapsedDays = Math.max(
-      0,
-      Math.ceil((Date.now() - new Date(state.lastSuccessfulSyncAt).getTime()) / msPerDay),
-    );
-
-    return this.clampNumber(
-      Math.max(requestedDaysBack, elapsedDays + overlapDays),
+    const safeRequestedDaysBack = this.clampNumber(
+      requestedDaysBack,
       1,
       maxRecoveryDays,
       requestedDaysBack,
+    );
+
+    if (!state.lastSuccessfulSyncAt) {
+      return safeRequestedDaysBack;
+    }
+
+    const msPerDay = 24 * 60 * 60 * 1000;
+    const elapsedMs = Math.max(0, Date.now() - new Date(state.lastSuccessfulSyncAt).getTime());
+    if (elapsedMs <= safeRequestedDaysBack * msPerDay) {
+      return safeRequestedDaysBack;
+    }
+
+    const elapsedDays = Math.ceil(elapsedMs / msPerDay);
+
+    return this.clampNumber(
+      Math.max(safeRequestedDaysBack, elapsedDays + overlapDays),
+      1,
+      maxRecoveryDays,
+      safeRequestedDaysBack,
     );
   }
 
@@ -1062,18 +1263,36 @@ export class InventoryPalImportService {
       });
     }
 
+    if (existingEmail && !existingEmail.customerId) {
+      await this.markCustomerRecovered({
+        email: existingEmail,
+        customerId: customer.id,
+        sourceIdentifier,
+        orderReference: row.orderId,
+        shopDomain: row.storeName || this.normalizeHost(row.storeUrl || ''),
+        occurredAt: row.orderDate,
+        metadata: {
+          recoveryMethod: 'phone_order_match',
+          candidateOrderId: row.candidateOrderId || null,
+          authorizedDomainId: row.authorizedDomainId || null,
+        },
+      });
+    }
+
     if (!existingSource) {
       await this.emailSourceRepository.save({
         emailId: savedEmail.id,
         sourceType: ImportSourceType.INVENTORYPAL_ORDER,
         sourceIdentifier,
-        consentGiven: true,
+        consentGiven: false,
         consentTimestamp: row.orderDate || new Date(),
       });
     }
 
     if (!canInheritExternalValidation) {
-      await this.validationIntakeGateService.queueValidation(email);
+      await this.validationIntakeGateService.queueValidation(email, {
+        trigger: 'supplikit_recovery',
+      });
     }
   }
 
@@ -1098,6 +1317,171 @@ export class InventoryPalImportService {
     } finally {
       await connection.end();
     }
+  }
+
+  private async reconcileMarketingConsentEvents(options: { daysBack: number; limit: number }) {
+    const empty = { recorded: 0, duplicates: 0, skipped: 0 };
+    if (this.configService.get<string>('INVENTORYPAL_CONSENT_IMPORT_ENABLED') !== 'true') {
+      return empty;
+    }
+
+    try {
+      const events = this.hasApiConfig()
+        ? await this.fetchConsentEventsFromApi(options)
+        : await this.fetchConsentEventsFromDatabase(options);
+      const result = { ...empty };
+
+      for (const event of events) {
+        const email = event.email.trim().toLowerCase();
+        const shopDomain = [event.storeUrl, event.storeName]
+          .map((value) => this.normalizeHost(value || ''))
+          .find((value) => value.includes('.') && !value.includes(' ')) || '';
+        if (
+          !this.isImportableEmail(email)
+          || !shopDomain
+          || !event.policyVersion.trim()
+          || !event.noticeText.trim()
+        ) {
+          result.skipped++;
+          continue;
+        }
+
+        try {
+          const recorded = await this.marketingConsentService.record({
+            email,
+            action: event.granted
+              ? MarketingConsentAction.CONSENT_GRANTED
+              : MarketingConsentAction.CONSENT_NOT_GRANTED,
+            source: MarketingConsentSource.CHECKOUT,
+            sourceEventId: event.sourceEventId,
+            legalBasis: event.granted
+              ? MarketingConsentLegalBasis.CONSENT
+              : MarketingConsentLegalBasis.NONE,
+            shopDomain,
+            orderReference: event.orderNumber || String(event.orderId),
+            policyVersion: event.policyVersion,
+            noticeText: event.noticeText,
+            ipAddress: event.ipAddress || undefined,
+            userAgent: event.userAgent || undefined,
+            occurredAt: new Date(event.occurredAt).toISOString(),
+            metadata: {
+              platform: 'woocommerce',
+              transport: 'supplikit_order_reconciliation',
+              supplikitOrderId: event.orderId,
+              authorizedDomainId: event.authorizedDomainId,
+            },
+          }, `supplikit:${shopDomain}`);
+          if (recorded.duplicate) result.duplicates++;
+          else result.recorded++;
+        } catch (error) {
+          result.skipped++;
+          this.logger.warn(
+            `SuppliKit consent event ${event.sourceEventId} skipped: ${error.message}`,
+          );
+        }
+      }
+
+      return result;
+    } catch (error) {
+      this.logger.warn(`SuppliKit consent reconciliation skipped: ${error.message}`);
+      return empty;
+    }
+  }
+
+  private async fetchConsentEventsFromApi(
+    options: { daysBack: number; limit: number },
+  ): Promise<SyncConsentEventRow[]> {
+    const rows: SyncConsentEventRow[] = [];
+    const pageSize = Math.min(1000, Math.max(1, options.limit));
+    let offset = 0;
+    let hasMore = true;
+
+    while (rows.length < options.limit && hasMore) {
+      const endpoint = new URL(`${this.getApiBaseUrl()}/consent-events`);
+      endpoint.searchParams.set('daysBack', String(options.daysBack));
+      endpoint.searchParams.set('limit', String(Math.min(pageSize, options.limit - rows.length)));
+      endpoint.searchParams.set('offset', String(offset));
+      const payload = await this.requestSuppliKitApi(endpoint);
+      const batch = Array.isArray(payload.data) ? payload.data : [];
+      rows.push(...batch.map((row) => this.mapConsentEventRow(row)));
+      const pagination = payload.pagination || {};
+      hasMore = Boolean(pagination.hasMore);
+      offset = Number(pagination.nextOffset ?? offset + batch.length);
+      if (!batch.length) hasMore = false;
+    }
+
+    return rows;
+  }
+
+  private async fetchConsentEventsFromDatabase(
+    options: { daysBack: number; limit: number },
+  ): Promise<SyncConsentEventRow[]> {
+    const connection = await this.createSyncConnection();
+    try {
+      const [rows] = await connection.query(
+        `
+          SELECT
+            o.id AS orderId,
+            o.authorizedDomainId,
+            ad.store_url AS storeUrl,
+            ad.store_name AS storeName,
+            o.customerEmail AS email,
+            o.orderNumber,
+            o.dateCreated AS occurredAt,
+            o.rawData
+          FROM \`order\` o
+          LEFT JOIN authorized_domains ad ON ad.id = o.authorizedDomainId
+          WHERE o.orderType = 'order'
+            AND o.dateCreated >= DATE_SUB(NOW(), INTERVAL ? DAY)
+            AND CAST(o.rawData AS CHAR) LIKE '%_mailpal_marketing_consent%'
+          ORDER BY o.dateCreated ASC, o.id ASC
+          LIMIT ?
+        `,
+        [options.daysBack, options.limit],
+      );
+      return (rows as any[])
+        .map((row) => this.mapDatabaseConsentEventRow(row))
+        .filter((row): row is SyncConsentEventRow => Boolean(row));
+    } finally {
+      await connection.end();
+    }
+  }
+
+  private mapDatabaseConsentEventRow(row: any): SyncConsentEventRow | null {
+    const rawData = this.parseAddress(row.rawData) || {};
+    const meta = new Map<string, unknown>();
+    for (const item of Array.isArray(rawData.meta_data) ? rawData.meta_data : []) {
+      if (item?.key) meta.set(String(item.key), item.value);
+    }
+    const consent = meta.get('_mailpal_marketing_consent') ?? rawData._mailpal_marketing_consent;
+    if (consent === undefined || consent === null || consent === '') return null;
+    return this.mapConsentEventRow({
+      ...row,
+      granted: ['1', 'yes', 'true'].includes(String(consent).toLowerCase()),
+      policyVersion: meta.get('_mailpal_consent_policy_version') ?? rawData._mailpal_consent_policy_version,
+      noticeText: meta.get('_mailpal_consent_notice_text') ?? rawData._mailpal_consent_notice_text,
+      ipAddress: rawData.customer_ip_address || rawData._customer_ip_address,
+      userAgent: rawData.customer_user_agent || rawData._customer_user_agent,
+      sourceEventId: `supplikit-order-${row.orderId}-marketing-consent`,
+    });
+  }
+
+  private mapConsentEventRow(row: any): SyncConsentEventRow {
+    return {
+      orderId: Number(row.orderId || row.id || 0),
+      authorizedDomainId: Number(row.authorizedDomainId || row.domainId || 0),
+      storeUrl: row.storeUrl || null,
+      storeName: row.storeName || null,
+      email: String(row.email || row.customerEmail || ''),
+      orderNumber: String(row.orderNumber || ''),
+      granted: row.granted === true || ['1', 'yes', 'true'].includes(String(row.granted).toLowerCase()),
+      policyVersion: String(row.policyVersion || ''),
+      noticeText: String(row.noticeText || ''),
+      occurredAt: row.occurredAt || row.dateCreated || new Date(),
+      ipAddress: row.ipAddress || null,
+      userAgent: row.userAgent || null,
+      sourceEventId: String(row.sourceEventId || `supplikit-order-${row.orderId || row.id}-marketing-consent`),
+    };
   }
 
   private async fetchRecentOrders(
@@ -1848,6 +2232,27 @@ export class InventoryPalImportService {
     return `supplikit_recovered_by_phone_order_${row.orderId}_candidate_${row.candidateOrderId}`;
   }
 
+  private async markCustomerRecovered(input: {
+    email: Email;
+    customerId: number;
+    sourceIdentifier: string;
+    orderReference?: string | number | null;
+    shopDomain?: string | null;
+    occurredAt?: Date | string | null;
+    metadata?: Record<string, unknown>;
+  }): Promise<void> {
+    await this.marketingCustomerRecoveryService.recordOrderRecovery({
+      emailId: input.email.id,
+      customerId: input.customerId,
+      emailAddress: input.email.email,
+      orderSourceIdentifier: input.sourceIdentifier,
+      orderReference: input.orderReference,
+      shopDomain: input.shopDomain,
+      occurredAt: input.occurredAt,
+      metadata: input.metadata,
+    });
+  }
+
   private getEffectiveRecoverableEmail(row: RecoverableMissingEmailRow): string {
     if (row.candidateTypoResolutionStatus === 'accepted' && row.candidateTypoResolvedEmail) {
       return row.candidateTypoResolvedEmail.trim().toLowerCase();
@@ -1947,6 +2352,33 @@ export class InventoryPalImportService {
 
   private isAutoImportEnabled(): boolean {
     return this.configService.get<string>('INVENTORYPAL_AUTO_IMPORT_ENABLED') === 'true';
+  }
+
+  private async withWebhookEnqueueLock<T>(callback: () => Promise<T>): Promise<T | null> {
+    const connection = this.importJobRepository?.manager?.connection;
+    if (!connection?.createQueryRunner) {
+      return callback();
+    }
+
+    const lockKey = 'mailpal:inventorypal-webhook-enqueue';
+    const queryRunner = connection.createQueryRunner();
+    await queryRunner.connect();
+
+    let acquired = false;
+    try {
+      const rows = await queryRunner.query('SELECT GET_LOCK(?, 3) AS acquired', [lockKey]);
+      acquired = Number(rows?.[0]?.acquired) === 1;
+      if (!acquired) {
+        return null;
+      }
+
+      return await callback();
+    } finally {
+      if (acquired) {
+        await queryRunner.query('SELECT RELEASE_LOCK(?)', [lockKey]).catch(() => undefined);
+      }
+      await queryRunner.release().catch(() => undefined);
+    }
   }
 
   private findActiveInventoryPalJob(): Promise<ImportJob | null> {

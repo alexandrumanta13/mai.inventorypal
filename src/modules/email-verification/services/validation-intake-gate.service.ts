@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
+import { createHash } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Email } from '@modules/emails/entities/email.entity';
@@ -62,9 +63,16 @@ export interface IntakeOverview {
   }>;
 }
 
+export interface QueueValidationOptions {
+  skipSmtp?: boolean;
+  force?: boolean;
+  trigger?: string;
+}
+
 @Injectable()
 export class ValidationIntakeGateService {
   private readonly logger = new Logger(ValidationIntakeGateService.name);
+  private readonly internalSmtpRetryCooldownMs = 24 * 60 * 60 * 1000;
 
   private readonly blockedLocalParts = new Set([
     'test',
@@ -225,7 +233,7 @@ export class ValidationIntakeGateService {
     return decision;
   }
 
-  async queueValidation(email: string, options: { skipSmtp?: boolean } = {}): Promise<boolean> {
+  async queueValidation(email: string, options: QueueValidationOptions = {}): Promise<boolean> {
     const normalizedEmail = this.normalizeEmail(email);
     if (!normalizedEmail) {
       return false;
@@ -243,11 +251,25 @@ export class ValidationIntakeGateService {
       return false;
     }
 
+    if (!options.force && !this.shouldQueueIncrementalValidation(emailRecord)) {
+      return false;
+    }
+
+    const deduplicationId = this.getVerificationDeduplicationId(normalizedEmail);
+    const existingJobId = await this.verificationQueue.getDeduplicationJobId(deduplicationId);
+    if (existingJobId) {
+      this.logger.debug(
+        `Skipped duplicate verification for ${normalizedEmail}; active job ${existingJobId}`,
+      );
+      return false;
+    }
+
     await this.verificationQueue.add(
       'verify-email',
       {
         email: normalizedEmail,
         skipSmtp: options.skipSmtp || false,
+        trigger: options.trigger || 'incremental_intake',
       },
       {
         attempts: 2,
@@ -255,12 +277,52 @@ export class ValidationIntakeGateService {
           type: 'exponential',
           delay: 5000,
         },
+        deduplication: {
+          id: deduplicationId,
+        },
         removeOnComplete: 1000,
         removeOnFail: false,
       },
     );
 
     return true;
+  }
+
+  private shouldQueueIncrementalValidation(email: Partial<Email>): boolean {
+    if (
+      email.verificationStatus === VerificationStatus.PENDING ||
+      email.sendEligibility === SendEligibility.PENDING
+    ) {
+      return true;
+    }
+
+    if (this.isInternalSmtpOnlyInvalid(email)) {
+      return this.hasRetryCooldownElapsed(email.lastValidationAt || email.lastVerifiedAt);
+    }
+
+    return (
+      email.sendEligibility === SendEligibility.REVIEW &&
+      !email.lastValidationAt &&
+      !email.lastVerifiedAt &&
+      [VerificationStatus.UNKNOWN, VerificationStatus.RISKY].includes(email.verificationStatus)
+    );
+  }
+
+  private hasRetryCooldownElapsed(lastAttempt: Date | null | undefined): boolean {
+    if (!lastAttempt) {
+      return true;
+    }
+
+    const lastAttemptAt = new Date(lastAttempt).getTime();
+    return (
+      Number.isFinite(lastAttemptAt) &&
+      Date.now() - lastAttemptAt >= this.internalSmtpRetryCooldownMs
+    );
+  }
+
+  private getVerificationDeduplicationId(email: string): string {
+    const digest = createHash('sha256').update(email).digest('hex').slice(0, 32);
+    return `email-verification-${digest}`;
   }
 
   private isHardSuppressedEmail(email: Partial<Email>): boolean {

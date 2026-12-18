@@ -37,6 +37,7 @@
               }
             ],
             "styles": [
+              "node_modules/grapesjs/dist/css/grapes.min.css",
               "src/styles.scss"
             ]
           },
@@ -66,6 +67,9 @@
         },
         "serve": {
           "builder": "@angular/build:dev-server",
+          "options": {
+            "proxyConfig": "proxy.conf.json"
+          },
           "configurations": {
             "production": {
               "buildTarget": "frontend:build:production"
@@ -95,6 +99,7 @@
               }
             ],
             "styles": [
+              "node_modules/grapesjs/dist/css/grapes.min.css",
               "src/styles.scss"
             ]
           }

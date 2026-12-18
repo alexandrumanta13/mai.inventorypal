@@ -2,12 +2,9 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-source .env.server
+source scripts/lib/hetzner-ssh.sh
 
-REMOTE_DIR="/home/1619442.cloudwaysapps.com/yqcmhdmpah/public_html/inventorypal-email"
-SSH_OPTS="-o StrictHostKeyChecking=no -p ${SSH_PORT}"
-
-sshpass -p "${SSH_PASSWORD}" ssh ${SSH_OPTS} "${SSH_USER}@${SSH_HOST}" "cd ${REMOTE_DIR} && DOTENV_CONFIG_PATH=.env.production node -r dotenv/config" <<'NODE'
+mailpal_node_prod <<'NODE'
 const { Queue } = require('bullmq');
 
 function redisConnection() {

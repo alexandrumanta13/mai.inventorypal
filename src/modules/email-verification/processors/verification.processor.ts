@@ -6,6 +6,7 @@ import { EmailVerifierService } from '../services/email-verifier.service';
 export interface VerificationJobData {
   email: string;
   skipSmtp?: boolean;
+  trigger?: string;
 }
 
 /**
@@ -22,11 +23,16 @@ export interface VerificationJobData {
  * - With 50 concurrent workers: ~25-100 emails/second
  * - Target: 22,000 emails/day = 0.25 emails/second (well within capacity)
  */
+function parsePositiveInt(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 @Processor('email-verification', {
-  concurrency: 50, // Process 50 jobs simultaneously
+  concurrency: parsePositiveInt(process.env.BULLMQ_CONCURRENCY, 50),
   limiter: {
-    max: 100, // Max 100 jobs per duration
-    duration: 1000, // 1 second
+    max: parsePositiveInt(process.env.BULLMQ_RATE_LIMIT_MAX, 100),
+    duration: parsePositiveInt(process.env.BULLMQ_RATE_LIMIT_DURATION, 1000),
   },
 })
 export class VerificationProcessor extends WorkerHost {
@@ -40,9 +46,11 @@ export class VerificationProcessor extends WorkerHost {
    * Process email verification job
    */
   async process(job: Job<VerificationJobData, any, string>): Promise<any> {
-    const { email, skipSmtp = false } = job.data;
+    const { email, skipSmtp = false, trigger = 'unknown' } = job.data;
 
-    this.logger.debug(`Processing verification job ${job.id} for: ${email}`);
+    this.logger.debug(
+      `Processing verification job ${job.id} for ${email} (trigger: ${trigger})`,
+    );
 
     try {
       // Verify email through all 4 layers

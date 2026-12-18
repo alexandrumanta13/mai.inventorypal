@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { Email } from '../entities/email.entity';
 import { EmailSource } from '../entities/email-source.entity';
 import { VerificationStatus } from '@shared/enums/verification-status.enum';
@@ -182,6 +182,9 @@ export class EmailsService {
       ...e,
       email: e.email.toLowerCase().trim(),
     }));
+    const existingByEmail = await this.preloadExistingEmails(
+      normalizedEmails.map((entry) => entry.email),
+    );
 
     for (const emailData of normalizedEmails) {
       try {
@@ -192,6 +195,18 @@ export class EmailsService {
 
         if (!(await this.isImportCandidateAccepted(emailData.email))) {
           result.errors++;
+          continue;
+        }
+
+        const existingEmail = existingByEmail.get(emailData.email);
+        if (existingEmail) {
+          result.duplicates++;
+          await this.ensureEmailSource(
+            existingEmail.id,
+            sourceType,
+            sourceIdentifier,
+            emailData.acquisitionDate,
+          );
           continue;
         }
 
@@ -206,9 +221,11 @@ export class EmailsService {
           }),
         });
 
+        let duplicateOnInsert = false;
         const savedEmail = await this.emailRepository.save(emailEntity).catch((err) => {
-          // Duplicate key error
+          // Concurrent duplicate key fallback
           if (err.code === 'ER_DUP_ENTRY') {
+            duplicateOnInsert = true;
             result.duplicates++;
             return null;
           }
@@ -216,16 +233,31 @@ export class EmailsService {
         });
 
         if (savedEmail) {
-          // Create email source record (GDPR tracking)
-          await this.emailSourceRepository.save({
-            emailId: savedEmail.id,
+          existingByEmail.set(emailData.email, { id: savedEmail.id, email: emailData.email });
+          await this.ensureEmailSource(
+            savedEmail.id,
             sourceType,
             sourceIdentifier,
-            consentGiven: true,
-            consentTimestamp: emailData.acquisitionDate || new Date(),
-          });
+            emailData.acquisitionDate,
+          );
 
           result.imported++;
+        } else if (duplicateOnInsert) {
+          const concurrentEmail = await this.emailRepository.findOne({
+            where: { email: emailData.email },
+          });
+          if (concurrentEmail?.id) {
+            existingByEmail.set(emailData.email, {
+              id: concurrentEmail.id,
+              email: emailData.email,
+            });
+            await this.ensureEmailSource(
+              concurrentEmail.id,
+              sourceType,
+              sourceIdentifier,
+              emailData.acquisitionDate,
+            );
+          }
         }
       } catch (error) {
         this.logger.error(`Failed to import email ${emailData.email}: ${error.message}`);
@@ -234,6 +266,62 @@ export class EmailsService {
     }
 
     return result;
+  }
+
+  private async preloadExistingEmails(
+    rawEmails: string[],
+  ): Promise<Map<string, { id: number; email: string }>> {
+    const existingMap = new Map<string, { id: number; email: string }>();
+    if (!this.emailRepository.find || rawEmails.length === 0) {
+      return existingMap;
+    }
+
+    const uniqueEmails = Array.from(new Set(rawEmails.filter(Boolean)));
+    const chunkSize = 500;
+    for (let index = 0; index < uniqueEmails.length; index += chunkSize) {
+      const chunk = uniqueEmails.slice(index, index + chunkSize);
+      const rows = await this.emailRepository.find({
+        where: { email: In(chunk) },
+        select: ['id', 'email'],
+      });
+      for (const row of rows || []) {
+        if (row?.id && row?.email) {
+          existingMap.set(row.email.toLowerCase().trim(), {
+            id: row.id,
+            email: row.email.toLowerCase().trim(),
+          });
+        }
+      }
+    }
+
+    return existingMap;
+  }
+
+  private async ensureEmailSource(
+    emailId: number,
+    sourceType: ImportSourceType,
+    sourceIdentifier?: string,
+    consentTimestamp?: Date,
+  ): Promise<void> {
+    if (!emailId) {
+      return;
+    }
+
+    const where = sourceIdentifier
+      ? { emailId, sourceType, sourceIdentifier }
+      : { emailId, sourceType };
+    const existingSource = await this.emailSourceRepository.findOne({ where });
+    if (existingSource) {
+      return;
+    }
+
+    await this.emailSourceRepository.save({
+      emailId,
+      sourceType,
+      sourceIdentifier,
+      consentGiven: false,
+      consentTimestamp: consentTimestamp || new Date(),
+    });
   }
 
   async isImportCandidateAccepted(email: string | null | undefined): Promise<boolean> {
@@ -345,7 +433,7 @@ export class EmailsService {
           emailId: emailRecord.id,
           sourceType,
           sourceIdentifier,
-          consentGiven: true,
+          consentGiven: false,
           consentTimestamp: emailData.acquisitionDate || new Date(),
         });
       }
@@ -567,10 +655,22 @@ export class EmailsService {
     }
 
     if (options.search) {
-      qb.andWhere(
-        '(email.email LIKE :search OR email.typoSuggestion LIKE :search OR email.typoResolvedEmail LIKE :search OR email.firstName LIKE :search OR email.lastName LIKE :search)',
-        { search: `%${options.search}%` },
-      );
+      const trimmedSearch = options.search.trim();
+      if (trimmedSearch.startsWith('@') && !trimmedSearch.slice(1).includes('@')) {
+        qb.andWhere('email.emailDomain LIKE :domainSearch', {
+          domainSearch: `${trimmedSearch.slice(1).toLowerCase()}%`,
+        });
+      } else if (trimmedSearch.includes('@')) {
+        qb.andWhere(
+          '(email.email LIKE :prefixSearch OR email.typoSuggestion LIKE :prefixSearch OR email.typoResolvedEmail LIKE :prefixSearch)',
+          { prefixSearch: `${trimmedSearch.toLowerCase()}%` },
+        );
+      } else {
+        qb.andWhere(
+          '(email.email LIKE :search OR email.typoSuggestion LIKE :search OR email.typoResolvedEmail LIKE :search OR email.firstName LIKE :search OR email.lastName LIKE :search)',
+          { search: `%${trimmedSearch}%` },
+        );
+      }
     }
 
     if (options.emailDomain) {

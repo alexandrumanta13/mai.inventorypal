@@ -1,121 +1,44 @@
-# InventoryPal Email Platform
+# MailPal (`inventorypal-email`)
 
-Email marketing platform cu self-hosted email verification (4 straturi) pentru pre-filter înainte de NeverBounce.
+Platformă dedicată de igienă, validare, consimțământ GDPR (append-only ledger) și pregătire a campaniilor comerciale pentru magazinele conectate în SuppliKit (`https://mailpal.inventorypal.ro`).
 
-## Features FAZA 1
+## Arhitectură de Producție (Hetzner `supplikit-prod`)
 
-- ✅ Import 3.5M emailuri din JSON files + InventoryPal orders
-- ✅ Verificare self-hosted 4 straturi (FĂRĂ trimitere efectivă):
-  - Strat 1: Syntax validation (RFC 5322)
-  - Strat 2: DNS/MX lookup (cu Redis cache 24h)
-  - Strat 3: SMTP handshake verification (timeout 10s)
-  - Strat 4: Filters (disposable, role-based, typo detection)
-- ✅ BullMQ queue processing (22K emailuri/zi sustained)
-- ✅ REST API (import, verification, analytics, CRUD)
-- ✅ Quality scoring (0-100) și status classification
+- **Host:** `supplikit-prod` (`100.77.227.95` Tailscale, Ubuntu 24.04, Nginx + Cloudflare SSL)
+- **Runtime & Director:** user `mailpal`, `/srv/mailpal/current`, `.env.production -> /srv/mailpal/shared/.env.production`
+- **Procese PM2:**
+  - `inventorypal-email-api` (`:3001`) — HTTP API & webhooks (`SuppliKit`, `Elastic Email`, `SES SNS`)
+  - `inventorypal-email-worker` (`:3002`) — BullMQ `email-verification`, `typo-scan`, `gmail-scan`
+  - `inventorypal-email-import-worker` (`:3003`) — BullMQ `inventorypal-import` (comenzi + consimțământ SuppliKit)
+- **Bază de date & Cozi:** MariaDB 10.11 (`mailpal`), Redis 7 (`127.0.0.1:6379`, `REDIS_DB=2`)
+- **Model operațional:** *One-Time Catch-Up + Event-Driven Hooks* (fără cron-uri zilnice recurente pe Gmail; sincronizarea comenzilor, consimțământului și a evenimentelor de livrare se face prin webhook-uri dedicate).
+- **Siguranță trimitere:** `MARKETING_SES_SEND_ENABLED=false` (blocat în cod și validare env până la etapa explicită de go-live SES).
 
-## Tech Stack
-
-- **Framework**: NestJS 10.x (Fastify)
-- **Database**: MySQL 8.0 (Cloudways)
-- **Cache**: Redis 7.x (Cloudways)
-- **Queue**: BullMQ 5.x
-- **ORM**: TypeORM 0.3.x
-
-## Installation
+## Comenzi Principale
 
 ```bash
-# Install dependencies
+# Dezvoltare locală
 npm install
-
-# Copy environment file
 cp .env.example .env
-
-# Edit .env cu Cloudways credentials
-nano .env
-
-# Run migrations
 npm run migration:run
-
-# Start development server
-npm run start:dev
-```
-
-## Environment Variables
-
-Vezi [.env.example](.env.example) pentru configurare completă.
-
-**Important**:
-- `EMAIL_VERIFICATION_*` configurații NU trimit emailuri efectiv
-- Doar verifică dacă mailbox-ul există prin SMTP dialog
-
-## API Endpoints
-
-### Import
-- `POST /api/imports/json-pages` - Import emailuri din sem/json_pages
-- `POST /api/imports/inventorypal` - Import din InventoryPal orders
-- `GET /api/imports/jobs/:id` - Status import job
-
-### Verification
-- `POST /api/verification/single` - Verificare real-time (1 email)
-- `POST /api/verification/bulk` - Queue bulk verification
-- `GET /api/verification/queue-stats` - BullMQ queue status
-
-### Emails
-- `GET /api/emails` - List emails (paginated, filtered)
-- `GET /api/emails/:id` - Email details cu history
-- `GET /api/emails/export` - Export CSV
-
-### Analytics
-- `GET /api/analytics/overview` - Dashboard stats
-- `GET /api/analytics/verification-performance` - Metrics
-
-## Database Schema
-
-4 tabele principale:
-- `emails` - 3.5M records, emailuri cu status verificare
-- `email_sources` - GDPR consent tracking
-- `verification_history` - Audit trail verificări
-- `import_jobs` - Progress tracking import jobs
-
-## Verification Flow
-
-```
-Email → [Syntax] → [DNS/MX] → [SMTP Check] → [Filters] → Result
-```
-
-**IMPORTANT**: SMTP Check = test dacă mailbox există (HELO/RCPT dialog).
-**NU trimite niciun email efectiv!**
-
-## Development
-
-```bash
-# Development mode (watch)
 npm run start:dev
 
-# Build
+# Teste și build complet (Angular 20 + NestJS 10)
+npm test -- --runInBand
 npm run build
 
-# Production
-npm run start:prod
-
-# Tests
-npm run test
-npm run test:e2e
-npm run test:cov
+# Operare producție (Hetzner supplikit-prod prin cheia SSH ~/.ssh/hetzner-supplikit)
+npm run preflight:prod
+./scripts/check-production-queues.sh
+npm run deploy:prod
+npm run deploy:frontend
 ```
 
-## Deployment (Cloudways)
+## Gate-uri Obligatorii pentru Campanii
 
-1. Push code to Git repository
-2. SSH în Cloudways server
-3. Clone repository
-4. `npm install --production`
-5. Setup .env cu Cloudways MySQL + Redis
-6. `npm run migration:run`
-7. `npm run build`
-8. Start cu PM2: `pm2 start dist/main.js --name inventorypal-email`
+1. **Eligibilitate tehnică:** `emails.sendEligibility = 'safe_to_send'` (validare internă 4 straturi / ZeroBounce, fără hard bounce / unsubscribe / abuse din Elastic Email sau Gmail).
+2. **Permisiune juridică (GDPR / Legea 506/2004):** `marketing_consent_states.state IN ('consented', 'existing_customer_basis')` verificată atât la `snapshot`, cât și la `dry-run` / livrare.
 
-## License
+## Licență
 
 UNLICENSED - Proprietary

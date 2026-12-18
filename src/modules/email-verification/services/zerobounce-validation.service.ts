@@ -295,6 +295,7 @@ export class ZeroBounceValidationService {
       });
 
       const providerRows = this.normalizeBatchResponse(response, preview.rows);
+      await this.markMissingProviderRows(batch.id, submittedRows, providerRows);
       const importResult = await this.externalValidationImportService.importRows({
         provider: ExternalValidationProvider.ZEROBOUNCE,
         rows: providerRows,
@@ -473,8 +474,7 @@ export class ZeroBounceValidationService {
     totalAvailable: number;
   }): Promise<EmailValidationBatch> {
     const submittedAt = new Date();
-
-    return this.batchRepository.save(
+    const batch = await this.batchRepository.save(
       this.batchRepository.create({
         provider: ExternalValidationProvider.ZEROBOUNCE,
         status: EmailValidationBatchStatus.SUBMITTED,
@@ -500,6 +500,67 @@ export class ZeroBounceValidationService {
         },
       }),
     );
+
+    // Reserve every selected row before the provider call so a lost response
+    // cannot make the same addresses appear eligible for a second charge.
+    for (const row of options.submittedRows) {
+      await this.eventRepository.save(
+        this.eventRepository.create({
+          batchId: batch.id,
+          emailId: row.id,
+          provider: ExternalValidationProvider.ZEROBOUNCE,
+          inputEmail: row.email,
+          normalizedEmail: row.email,
+          providerStatus: 'submission_reserved',
+          providerSubStatus: 'awaiting_provider_response',
+          mappedStatus: EmailValidationMappedStatus.PENDING,
+          sendEligibility: SendEligibility.PENDING,
+          reasonCode: 'external_validation_response_pending',
+          rawResponse: {
+            source: 'zerobounce_api',
+            phase: 'submission_reserved',
+            submittedAt: submittedAt.toISOString(),
+          },
+        }),
+      );
+    }
+
+    return batch;
+  }
+
+  private async markMissingProviderRows(
+    batchId: number,
+    submittedRows: Array<{ id: number; email: string }>,
+    providerRows: ExternalValidationInputRow[],
+  ): Promise<void> {
+    const returnedEmails = new Set(providerRows.map((row) => this.normalizeEmail(row.email)));
+
+    for (const row of submittedRows) {
+      if (returnedEmails.has(this.normalizeEmail(row.email))) {
+        continue;
+      }
+
+      await this.eventRepository.update(
+        {
+          batchId,
+          emailId: row.id,
+          provider: ExternalValidationProvider.ZEROBOUNCE,
+          providerStatus: 'submission_reserved',
+        },
+        {
+          providerStatus: 'response_not_persisted',
+          providerSubStatus: 'missing_from_provider_response',
+          mappedStatus: EmailValidationMappedStatus.UNKNOWN,
+          sendEligibility: SendEligibility.REVIEW,
+          reasonCode: 'zerobounce_response_not_persisted',
+          rawResponse: {
+            source: 'zerobounce_api',
+            reason: 'missing_from_provider_response',
+            batchId,
+          },
+        } as any,
+      );
+    }
   }
 
   private async recordProviderResponse(batchId: number, options: {
@@ -546,6 +607,12 @@ export class ZeroBounceValidationService {
     totalAvailable: number;
     response?: any;
   }): Promise<void> {
+    await this.markReservedRowsUnresolved(batchId, options.submittedRows, {
+      providerSubStatus: 'provider_response_not_persisted',
+      reasonCode: 'zerobounce_response_not_persisted',
+      error: this.errorMessage(error),
+    });
+
     await this.batchRepository.update(batchId, {
       status: EmailValidationBatchStatus.FAILED,
       errorMessage: this.errorMessage(error),
@@ -569,6 +636,36 @@ export class ZeroBounceValidationService {
         providerResponse: options.response || null,
       } as any,
     });
+  }
+
+  private async markReservedRowsUnresolved(
+    batchId: number,
+    submittedRows: Array<{ id: number; email: string }>,
+    options: { providerSubStatus: string; reasonCode: string; error: string },
+  ): Promise<void> {
+    for (const row of submittedRows) {
+      await this.eventRepository.update(
+        {
+          batchId,
+          emailId: row.id,
+          provider: ExternalValidationProvider.ZEROBOUNCE,
+          providerStatus: 'submission_reserved',
+        },
+        {
+          providerStatus: 'response_not_persisted',
+          providerSubStatus: options.providerSubStatus,
+          mappedStatus: EmailValidationMappedStatus.UNKNOWN,
+          sendEligibility: SendEligibility.REVIEW,
+          reasonCode: options.reasonCode,
+          rawResponse: {
+            source: 'zerobounce_api',
+            reason: options.reasonCode,
+            error: options.error,
+            batchId,
+          },
+        } as any,
+      );
+    }
   }
 
   private summarizeZeroBounceResponse(rows: any[], errors: any[]): Record<string, any> {

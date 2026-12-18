@@ -1,7 +1,8 @@
+import { GmailScanPaused, GmailScanControl } from '../services/gmail-scan-control.service';
 import { Processor, WorkerHost, OnWorkerEvent } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
-import { Job } from 'bullmq';
-import { GmailService } from '../services/gmail.service';
+import { DelayedError, Job } from 'bullmq';
+import { GmailService, GmailPageCheckpoint } from '../services/gmail.service';
 
 export type ScanType = 'smart' | 'unsubscribe' | 'orders' | 'abuse';
 
@@ -13,9 +14,16 @@ export interface GmailScanJobData {
   beforeDate?: string;
   autoUpdate: boolean;
   batchSize?: number;
+  checkpoint?: GmailPageCheckpoint;
+  savedProgress?: ScanProgress;
+  windowFrozen?: boolean;
 }
 
 export interface ScanProgress {
+  listRequests?: number;
+  metadataRequests?: number;
+  fullRequests?: number;
+  alreadyProcessed?: number;
   scanned: number;
   detected: number;
   updated: number;
@@ -41,7 +49,7 @@ export interface ScanProgress {
 export class GmailScanProcessor extends WorkerHost {
   private readonly logger = new Logger(GmailScanProcessor.name);
 
-  constructor(private readonly gmailService: GmailService) {
+  constructor(private readonly gmailService: GmailService, private readonly scanControl: GmailScanControl) {
     super();
   }
 
@@ -49,7 +57,7 @@ export class GmailScanProcessor extends WorkerHost {
    * Process Gmail scan job in batches
    * If maxResults is not provided, scans ALL emails until no more pages
    */
-  async process(job: Job<GmailScanJobData>): Promise<ScanProgress> {
+  async process(job: Job<GmailScanJobData>, token?: string): Promise<ScanProgress> {
     const { scanType, maxResults, daysBack, afterDate, beforeDate, autoUpdate, batchSize = 500 } = job.data;
 
     const scanAll = !maxResults;
@@ -67,9 +75,20 @@ export class GmailScanProcessor extends WorkerHost {
       totalBatches: scanAll ? -1 : Math.ceil(maxResults / batchSize), // -1 means unknown total
     };
 
+    Object.assign(progress, job.data.savedProgress || {});
     try {
-      let pageToken: string | undefined = undefined;
-      let batch = 0;
+      await this.scanControl.assertAllowed();
+      // Freeze relative windows so a delayed retry scans the same mailbox interval.
+      if (!job.data.windowFrozen) {
+        await job.updateData({ ...job.data, windowFrozen: true, beforeDate: job.data.beforeDate || new Date(job.timestamp).toISOString(),
+          afterDate: job.data.afterDate || (daysBack || scanType !== 'smart' ? new Date(job.timestamp - (daysBack || 90) * 86400000).toISOString() : undefined) });
+      }
+      if (progress.currentBatch && (!progress.pageToken || (maxResults && progress.scanned >= maxResults))) return progress;
+      let pageToken = progress.pageToken;
+      let batch = progress.currentBatch;
+      const saveCheckpoint = async (checkpoint: GmailPageCheckpoint) => {
+        await job.updateData({ ...job.data, checkpoint });
+      };
 
       // Process in batches until no more pages (or maxResults reached)
       do {
@@ -88,10 +107,12 @@ export class GmailScanProcessor extends WorkerHost {
             batchResult = await this.gmailService.scanGmailSmart({
               maxResults: batchMaxResults,
               daysBack,
-              afterDate,
-              beforeDate,
+              afterDate: job.data.afterDate,
+              beforeDate: job.data.beforeDate,
               autoUpdate,
               pageToken,
+              checkpoint: job.data.checkpoint,
+              saveCheckpoint,
             });
             progress.detected +=
               batchResult.ordersDetected +
@@ -104,8 +125,12 @@ export class GmailScanProcessor extends WorkerHost {
             batchResult = await this.gmailService.scanGmailForUnsubscribes({
               maxResults: batchMaxResults,
               daysBack,
+              afterDate: job.data.afterDate,
+              beforeDate: job.data.beforeDate,
               autoUpdate,
               pageToken,
+              checkpoint: job.data.checkpoint,
+              saveCheckpoint,
             });
             progress.detected += batchResult.unsubscribeDetected + batchResult.bounceDetected;
             break;
@@ -114,8 +139,12 @@ export class GmailScanProcessor extends WorkerHost {
             batchResult = await this.gmailService.scanGmailForOrders({
               maxResults: batchMaxResults,
               daysBack,
+              afterDate: job.data.afterDate,
+              beforeDate: job.data.beforeDate,
               autoUpdate,
               pageToken,
+              checkpoint: job.data.checkpoint,
+              saveCheckpoint,
             });
             progress.detected += batchResult.ordersDetected;
             break;
@@ -124,20 +153,27 @@ export class GmailScanProcessor extends WorkerHost {
             batchResult = await this.gmailService.scanGmailForAbuse({
               maxResults: batchMaxResults,
               daysBack,
+              afterDate: job.data.afterDate,
+              beforeDate: job.data.beforeDate,
               autoUpdate,
               pageToken,
+              checkpoint: job.data.checkpoint,
+              saveCheckpoint,
             });
             progress.detected += batchResult.abuseDetected;
             break;
         }
 
         // Aggregate results
+        for (const key of ['listRequests', 'metadataRequests', 'fullRequests', 'alreadyProcessed']) progress[key] = (progress[key] || 0) + (batchResult[key] || 0);
         progress.scanned += batchResult.scanned;
         progress.updated += batchResult.updated;
         progress.created += batchResult.created;
         progress.errors += batchResult.errors;
         progress.currentBatch = batch;
         progress.pageToken = batchResult.nextPageToken;
+
+        await job.updateData({ ...job.data, checkpoint: undefined, savedProgress: { ...progress } });
 
         // Update job progress
         if (scanAll) {
@@ -175,6 +211,11 @@ export class GmailScanProcessor extends WorkerHost {
 
       return progress;
     } catch (error) {
+      if (error instanceof GmailScanPaused) {
+        await job.updateProgress({ ...progress, partialBatch: job.data.checkpoint?.result, paused: true, nextResumeAt: new Date(error.resumeAt).toISOString(), reason: error.message });
+        await job.moveToDelayed(error.resumeAt, token);
+        throw new DelayedError();
+      }
       this.logger.error(`${scanType} scan job ${job.id} failed: ${error.message}`, error.stack);
       throw error;
     }

@@ -121,23 +121,24 @@ Every external validation batch must preserve:
 
 ## Current Production State
 
-Checked after the 2026-07-09/2026-07-10 validation rollout:
+Checked after the 2026-07-11 validation closure:
 
 - API online
 - worker online
 - Gmail queue: no active or waiting jobs
 - import jobs: no pending or running jobs
 - Elastic legacy generic `invalid`: none remaining
-- temporary production audit scripts: removed
-- git commit: `43eab0a Harden email validation intake and bounce handling`
+- ZeroBounce response-loss rows: `8`, all quarantined in review
+- protected decisions promoted to safe-to-send by daily Gmail/Elastic processing: none
+- reusable production audit scripts are stored under `scripts/audit-production-*.sh`
 
 ## UI Direction
 
 The validation page should expose four operator areas:
 
-- Gate: intake, queue, typo scan, suppression signals
+- Overview: intake, queue and typo scan
 - Recovery: bounce recovery candidates and manual correction
 - External validation: ZeroBounce, CSV export, provider result import, external batch history
-- Audit: status map and domain batches
+- Suppression: do-not-send reasons, sources and provider signals
 
 Avoid mixing scanner controls, recovery decisions, external provider actions, and audit tables in one continuous page.

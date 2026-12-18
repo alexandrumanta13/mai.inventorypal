@@ -5,6 +5,7 @@ import { LoginDto } from '../dto/login.dto';
 import { RegisterDto } from '../dto/register.dto';
 import { Public } from '../decorators/public.decorator';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { AuthRateLimitGuard } from '../guards/rate-limit.guard';
 import { CurrentUser } from '../decorators/current-user.decorator';
 
 @Controller('auth')
@@ -15,6 +16,7 @@ export class AuthController {
   ) {}
 
   @Public()
+  @UseGuards(AuthRateLimitGuard)
   @Post('register')
   async register(@Body() registerDto: RegisterDto) {
     if (this.configService.get<string>('ALLOW_PUBLIC_REGISTRATION') !== 'true') {
@@ -25,6 +27,7 @@ export class AuthController {
   }
 
   @Public()
+  @UseGuards(AuthRateLimitGuard)
   @Post('login')
   async login(@Body() loginDto: LoginDto) {
     return this.authService.login(loginDto);
