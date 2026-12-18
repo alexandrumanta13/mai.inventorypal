@@ -86,6 +86,30 @@ export class CustomersService {
   }
 
   /**
+   * When a domain typo is auto-corrected (e.g. maria@gmial.com -> maria@gmail.com),
+   * migrate an existing typo-addressed customer record in-place if the corrected email is free.
+   */
+  async migrateCustomerEmailIfAvailable(oldEmail: string, newEmail: string): Promise<void> {
+    const normalizedOld = String(oldEmail || '').trim().toLowerCase();
+    const normalizedNew = String(newEmail || '').trim().toLowerCase();
+    if (!normalizedOld || !normalizedNew || normalizedOld === normalizedNew) {
+      return;
+    }
+
+    const [oldCustomer, existingNewCustomer] = await Promise.all([
+      this.customerRepository.findOne({ where: { email: normalizedOld } }),
+      this.customerRepository.findOne({ where: { email: normalizedNew } }),
+    ]);
+
+    if (oldCustomer && !existingNewCustomer) {
+      await this.customerRepository.update(oldCustomer.id, { email: normalizedNew });
+      this.logger.log(
+        `Auto-migrated customer #${oldCustomer.id} email from ${normalizedOld} to ${normalizedNew}`,
+      );
+    }
+  }
+
+  /**
    * Get all customers with pagination
    */
   async findAll(options: {

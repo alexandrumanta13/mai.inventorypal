@@ -13,7 +13,10 @@ describe('ValidationIntakeGateService', () => {
     createQueryBuilder: jest.Mock;
   };
   let verificationQueue: { add: jest.Mock; getDeduplicationJobId: jest.Mock };
-  let emailsService: { storeTypoCandidate: jest.Mock };
+  let emailsService: {
+    storeTypoCandidate: jest.Mock;
+    recordAutoSupersededDomainTypo: jest.Mock;
+  };
 
   beforeEach(() => {
     emailRepository = {
@@ -27,6 +30,7 @@ describe('ValidationIntakeGateService', () => {
     };
     emailsService = {
       storeTypoCandidate: jest.fn().mockResolvedValue(true),
+      recordAutoSupersededDomainTypo: jest.fn().mockResolvedValue(undefined),
     };
 
     service = new ValidationIntakeGateService(
@@ -114,17 +118,18 @@ describe('ValidationIntakeGateService', () => {
     });
   });
 
-  it('routes common provider typo candidates to typo review', async () => {
+  it('auto-corrects common provider domain typos at intake instead of parking in manual review', async () => {
     await expect(service.evaluate('andrei.popescu@gamil.com')).resolves.toMatchObject({
-      accepted: false,
-      decision: 'needs_typo_review',
-      normalizedEmail: 'andrei.popescu@gamil.com',
+      accepted: true,
+      decision: 'auto_corrected_domain_typo',
+      normalizedEmail: 'andrei.popescu@gmail.com',
+      originalEmail: 'andrei.popescu@gamil.com',
       reasonCode: 'common_domain_typo',
       suggestedEmail: 'andrei.popescu@gmail.com',
     });
   });
 
-  it('stores typo candidates during import preparation', async () => {
+  it('records superseded typo and promotes clean email during import preparation', async () => {
     const decision = await service.prepareImportCandidate(
       {
         email: 'andrei.popescu@gamil.com',
@@ -136,20 +141,20 @@ describe('ValidationIntakeGateService', () => {
     );
 
     expect(decision).toMatchObject({
-      accepted: false,
-      decision: 'needs_typo_review',
+      accepted: true,
+      decision: 'auto_corrected_domain_typo',
+      normalizedEmail: 'andrei.popescu@gmail.com',
+      originalEmail: 'andrei.popescu@gamil.com',
       reasonCode: 'common_domain_typo',
     });
-    expect(emailsService.storeTypoCandidate).toHaveBeenCalledWith(
+    expect(emailsService.recordAutoSupersededDomainTypo).toHaveBeenCalledWith(
       expect.objectContaining({
         email: 'andrei.popescu@gamil.com',
         firstName: 'Andrei',
       }),
+      'andrei.popescu@gmail.com',
       ImportSourceType.INVENTORYPAL_ORDER,
       'supplikit_order_123',
-      expect.objectContaining({
-        suggestedEmail: 'andrei.popescu@gmail.com',
-      }),
     );
   });
 

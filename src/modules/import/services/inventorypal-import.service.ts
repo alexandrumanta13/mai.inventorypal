@@ -603,11 +603,11 @@ export class InventoryPalImportService {
     for (const row of rows) {
       processedRecords++;
 
-      const email = row.customerEmail?.trim().toLowerCase();
+      const rawEmail = row.customerEmail?.trim().toLowerCase();
       const sourceIdentifier = `supplikit_order_${row.id}`;
       const intakeDecision = await this.validationIntakeGateService.prepareImportCandidate(
         {
-          email: email || '',
+          email: rawEmail || '',
           firstName: row.customerFirstName || undefined,
           lastName: row.customerLastName || undefined,
           phone: row.customerPhone || undefined,
@@ -618,10 +618,15 @@ export class InventoryPalImportService {
         ImportSourceType.INVENTORYPAL_ORDER,
         sourceIdentifier,
       );
+      const email = intakeDecision.normalizedEmail || rawEmail;
 
       if (!this.isImportableEmail(email) || !intakeDecision.accepted) {
         invalidEmails++;
         continue;
+      }
+
+      if (rawEmail && email !== rawEmail) {
+        await this.customersService.migrateCustomerEmailIfAvailable(rawEmail, email);
       }
 
       const rowDomainKey = `${email}:${row.authorizedDomainId || this.normalizeHost(row.storeUrl || '') || 'unknown'}`;
@@ -1332,7 +1337,14 @@ export class InventoryPalImportService {
       const result = { ...empty };
 
       for (const event of events) {
-        const email = event.email.trim().toLowerCase();
+        const rawEmail = event.email.trim().toLowerCase();
+        const evaluated = this.validationIntakeGateService?.evaluate
+          ? await this.validationIntakeGateService.evaluate(rawEmail)
+          : null;
+        const email =
+          evaluated?.decision === 'auto_corrected_domain_typo' && evaluated.normalizedEmail
+            ? evaluated.normalizedEmail
+            : rawEmail;
         const shopDomain = [event.storeUrl, event.storeName]
           .map((value) => this.normalizeHost(value || ''))
           .find((value) => value.includes('.') && !value.includes(' ')) || '';

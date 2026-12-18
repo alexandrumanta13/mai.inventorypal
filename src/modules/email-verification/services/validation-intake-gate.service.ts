@@ -16,6 +16,7 @@ import { VerificationJobData } from '../processors/verification.processor';
 
 export type IntakeDecisionType =
   | 'accepted_pending_validation'
+  | 'auto_corrected_domain_typo'
   | 'needs_typo_review'
   | 'needs_manual_review'
   | 'blocked';
@@ -36,6 +37,7 @@ export interface IntakeDecision {
   accepted: boolean;
   decision: IntakeDecisionType;
   normalizedEmail: string;
+  originalEmail?: string;
   reasonCode: IntakeReasonCode;
   reason: string;
   suggestedEmail?: string;
@@ -148,16 +150,34 @@ export class ValidationIntakeGateService {
 
     const filterResult = this.filterValidator.validate(normalizedEmail);
     if (filterResult.hasSuggestedCorrection && filterResult.suggestedEmail) {
+      const suggestedEmail = this.normalizeEmail(filterResult.suggestedEmail);
+      const existingSuggested = await this.emailRepository.findOne({
+        where: { email: suggestedEmail },
+      });
+      if (existingSuggested && this.isHardSuppressedEmail(existingSuggested)) {
+        return {
+          accepted: false,
+          decision: 'blocked',
+          normalizedEmail: suggestedEmail,
+          originalEmail: normalizedEmail,
+          reasonCode: 'existing_suppressed',
+          reason: `Auto-corrected target ${suggestedEmail} is suppressed as ${existingSuggested.verificationStatus}`,
+          suggestedEmail,
+          existingStatus: existingSuggested.verificationStatus,
+        };
+      }
+
       return {
-        accepted: false,
-        decision: 'needs_typo_review',
-        normalizedEmail,
+        accepted: true,
+        decision: 'auto_corrected_domain_typo',
+        normalizedEmail: suggestedEmail,
+        originalEmail: normalizedEmail,
         reasonCode: 'common_domain_typo',
-        reason: 'Common-domain typo candidate',
-        suggestedEmail: filterResult.suggestedEmail,
-        isDisposable: filterResult.isDisposable,
+        reason: `Auto-corrected common-domain typo ${normalizedEmail} -> ${suggestedEmail}`,
+        suggestedEmail,
+        isDisposable: false,
         isRoleBased: filterResult.isRoleBased,
-        existingStatus: existingEmail?.verificationStatus,
+        existingStatus: existingSuggested?.verificationStatus ?? existingEmail?.verificationStatus,
       };
     }
 
@@ -209,7 +229,21 @@ export class ValidationIntakeGateService {
       lastName: emailData.lastName,
     });
 
-    if (decision.decision === 'needs_typo_review') {
+    if (
+      decision.decision === 'auto_corrected_domain_typo' &&
+      decision.originalEmail &&
+      decision.suggestedEmail
+    ) {
+      await this.emailsService.recordAutoSupersededDomainTypo(
+        {
+          ...emailData,
+          email: decision.originalEmail,
+        },
+        decision.suggestedEmail,
+        sourceType,
+        sourceIdentifier,
+      );
+    } else if (decision.decision === 'needs_typo_review') {
       await this.emailsService.storeTypoCandidate(
         {
           ...emailData,

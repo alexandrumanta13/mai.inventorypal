@@ -246,7 +246,7 @@ describe('BounceRecoveryService', () => {
     });
   });
 
-  it('keeps approved bounce recovery suggestions gated for external validation', async () => {
+  it('promotes approved bounce recovery suggestions as clean hasTypo=false rows queued for validation', async () => {
     bounceRecoveryRepository.findOne.mockResolvedValueOnce({
       id: 40,
       bouncedEmail: 'client@gamil.com',
@@ -267,18 +267,18 @@ describe('BounceRecoveryService', () => {
     expect(emailRepository.create).toHaveBeenCalledWith(
       expect.objectContaining({
         email: 'client@gmail.com',
-        hasTypo: true,
-        typoSuggestion: 'client@gamil.com',
-        typoResolutionStatus: 'accepted',
-        typoResolvedEmail: 'client@gmail.com',
-        smtpErrorMessage: 'Bounce recovery approved; external validation required before marketing sends',
+        customerId: 21,
+        hasTypo: false,
+        typoSuggestion: null,
+        typoResolutionStatus: null,
+        typoResolvedEmail: null,
       }),
     );
     expect(sendEligibilityService.buildUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         verificationStatus: VerificationStatus.PENDING,
-        hasTypo: true,
-        typoResolutionStatus: 'accepted',
+        hasTypo: false,
+        hasCustomer: true,
       }),
       ExternalValidationProvider.INTERNAL,
     );

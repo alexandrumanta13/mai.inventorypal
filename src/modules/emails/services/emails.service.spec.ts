@@ -111,11 +111,13 @@ describe('EmailsService', () => {
     });
   });
 
-  it('accepts a manual typo correction when the scanner has no suggestion', async () => {
+  it('accepts a manual typo correction by promoting a clean target email and superseding the misspelled row', async () => {
     const existingEmail = {
       id: 77,
       email: 'maria@gmial.com',
       emailDomain: 'gmial.com',
+      customerId: 501,
+      firstName: 'Maria',
       hasTypo: true,
       typoSuggestion: null,
       typoResolutionStatus: 'pending',
@@ -126,13 +128,20 @@ describe('EmailsService', () => {
     } as Email;
     const updatedEmail = {
       ...existingEmail,
+      customerId: null,
       typoSuggestion: 'maria@gmail.com',
       typoResolvedEmail: 'maria@gmail.com',
       typoResolutionStatus: 'accepted',
-      verificationStatus: VerificationStatus.RISKY,
+      verificationStatus: VerificationStatus.INVALID,
     } as Email;
 
-    emailRepository.findOne.mockResolvedValue(existingEmail);
+    emailRepository.findOne
+      .mockResolvedValueOnce(existingEmail)
+      .mockResolvedValueOnce(null);
+    emailRepository.save.mockResolvedValueOnce({
+      id: 88,
+      email: 'maria@gmail.com',
+    });
     emailRepository.findOneOrFail.mockResolvedValue(updatedEmail);
 
     await expect(
@@ -147,17 +156,27 @@ describe('EmailsService', () => {
       typoResolutionStatus: 'accepted',
     });
 
+    expect(emailRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: 'maria@gmail.com',
+        emailDomain: 'gmail.com',
+        customerId: 501,
+        hasTypo: false,
+        sendEligibility: SendEligibility.REVIEW,
+        doNotSendReason: 'external_validation_internal_smtp_failed',
+      }),
+    );
     expect(emailRepository.update).toHaveBeenCalledWith(
       77,
       expect.objectContaining({
+        customerId: null,
         hasTypo: true,
         typoSuggestion: 'maria@gmail.com',
         typoResolvedEmail: 'maria@gmail.com',
         typoResolutionStatus: 'accepted',
-        verificationStatus: VerificationStatus.RISKY,
-        sendEligibility: SendEligibility.REVIEW,
-        doNotSendReason: 'typo_accepted_external_validation_required',
-        lastValidationSource: ExternalValidationProvider.MANUAL,
+        verificationStatus: VerificationStatus.INVALID,
+        sendEligibility: SendEligibility.DO_NOT_SEND,
+        doNotSendReason: 'typo_superseded_by_resolved_email',
       }),
     );
   });

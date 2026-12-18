@@ -1,8 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { Email } from '../entities/email.entity';
 import { EmailSource } from '../entities/email-source.entity';
+import { Customer } from '../../customers/entities/customer.entity';
 import { VerificationStatus } from '@shared/enums/verification-status.enum';
 import { ImportSourceType } from '@shared/enums/import-source.enum';
 import { ExternalValidationProvider, SendEligibility } from '@shared/enums/email-validation.enum';
@@ -160,6 +161,9 @@ export class EmailsService {
     private readonly bounceRecoveryRepository: Repository<BounceRecoveryCandidate>,
     private readonly filterValidator: FilterValidator,
     private readonly sendEligibilityService: SendEligibilityService,
+    @Optional()
+    @InjectRepository(Customer)
+    private readonly customerRepository?: Repository<Customer>,
   ) {}
 
   /**
@@ -188,7 +192,30 @@ export class EmailsService {
 
     for (const emailData of normalizedEmails) {
       try {
-        if (await this.storeTypoCandidate(emailData, sourceType, sourceIdentifier)) {
+        const domainTypoCheck = this.filterValidator.validate(emailData.email);
+        if (domainTypoCheck.hasSuggestedCorrection && domainTypoCheck.suggestedEmail) {
+          const resolvedEmail = this.normalizeEmail(domainTypoCheck.suggestedEmail);
+          if (resolvedEmail && resolvedEmail !== emailData.email) {
+            await this.recordAutoSupersededDomainTypo(
+              { ...emailData },
+              resolvedEmail,
+              sourceType,
+              sourceIdentifier,
+            );
+            emailData.email = resolvedEmail;
+            if (!existingByEmail.has(resolvedEmail)) {
+              const existingTarget = await this.emailRepository.findOne({
+                where: { email: resolvedEmail },
+              });
+              if (existingTarget?.id) {
+                existingByEmail.set(resolvedEmail, {
+                  id: existingTarget.id,
+                  email: resolvedEmail,
+                });
+              }
+            }
+          }
+        } else if (await this.storeTypoCandidate(emailData, sourceType, sourceIdentifier)) {
           result.errors++;
           continue;
         }
@@ -331,6 +358,71 @@ export class EmailsService {
     }
 
     return !(await this.isSuppressedForImport(normalizedEmail));
+  }
+
+  async recordAutoSupersededDomainTypo(
+    emailData: CreateEmailDto,
+    resolvedEmail: string,
+    sourceType: ImportSourceType,
+    sourceIdentifier?: string,
+  ): Promise<void> {
+    const normalizedBad = this.normalizeEmail(emailData.email);
+    const normalizedResolved = this.normalizeEmail(resolvedEmail);
+    if (!normalizedBad || !normalizedResolved || normalizedBad === normalizedResolved) {
+      return;
+    }
+
+    const now = new Date();
+    let badRecord = await this.emailRepository.findOne({ where: { email: normalizedBad } });
+    const isAlreadyUnsubscribed = badRecord?.verificationStatus === VerificationStatus.UNSUBSCRIBED;
+    const suppressedPayload = {
+      emailDomain: normalizedBad.split('@')[1] || null,
+      firstName: emailData.firstName || badRecord?.firstName,
+      lastName: emailData.lastName || badRecord?.lastName,
+      phone: emailData.phone || badRecord?.phone,
+      country: emailData.country || badRecord?.country,
+      city: emailData.city || badRecord?.city,
+      acquisitionSource: emailData.acquisitionSource || badRecord?.acquisitionSource || 'typo_auto_superseded',
+      acquisitionDate: emailData.acquisitionDate || badRecord?.acquisitionDate || now,
+      funnelStage: emailData.funnelStage || badRecord?.funnelStage,
+      hasValidSyntax: true,
+      hasTypo: true,
+      typoSuggestion: normalizedResolved,
+      typoResolutionStatus: 'accepted' as TypoResolutionStatus,
+      typoResolvedEmail: normalizedResolved,
+      typoResolvedAt: now,
+      typoResolutionNote: `Auto-corrected common-domain typo -> ${normalizedResolved}`,
+      verificationStatus: isAlreadyUnsubscribed
+        ? VerificationStatus.UNSUBSCRIBED
+        : VerificationStatus.INVALID,
+      qualityScore: 0,
+      sendEligibility: SendEligibility.DO_NOT_SEND,
+      doNotSendReason: isAlreadyUnsubscribed ? 'unsubscribed' : 'typo_superseded_by_resolved_email',
+      lastValidationSource: ExternalValidationProvider.INTERNAL,
+      lastValidationAt: now,
+      lastVerifiedAt: now,
+      smtpErrorMessage: `Auto-corrected common-domain typo; promoted clean row ${normalizedResolved}`,
+    };
+
+    if (!badRecord) {
+      badRecord = await this.emailRepository.save(
+        this.emailRepository.create({
+          email: normalizedBad,
+          ...suppressedPayload,
+        }),
+      );
+    } else {
+      await this.emailRepository.update(badRecord.id, suppressedPayload);
+    }
+
+    if (badRecord?.id && sourceIdentifier) {
+      await this.ensureEmailSource(
+        badRecord.id,
+        sourceType,
+        sourceIdentifier,
+        emailData.acquisitionDate,
+      );
+    }
   }
 
   async storeTypoCandidate(
@@ -1165,28 +1257,119 @@ export class EmailsService {
         throw new Error('Resolved email still looks like a typo');
       }
 
-      const updateData = {
+      // 1. Migrate customer email in-place if attached and target email is free
+      let effectiveCustomerId = emailRecord.customerId || null;
+      if (this.customerRepository?.findOne) {
+        const existingTargetCustomer = await this.customerRepository.findOne({
+          where: { email: resolvedEmail },
+        });
+        if (existingTargetCustomer?.id) {
+          effectiveCustomerId = existingTargetCustomer.id;
+        } else if (emailRecord.customerId && this.customerRepository.update) {
+          await this.customerRepository.update(emailRecord.customerId, {
+            email: resolvedEmail,
+          });
+        }
+      }
+
+      // 2. Promote or link a clean target Email row (hasTypo: false) ready for ZeroBounce
+      const existingClean = await this.emailRepository.findOne({
+        where: { email: resolvedEmail },
+      });
+      const cleanDomain = resolvedEmail.split('@')[1] || null;
+      if (existingClean) {
+        const isHardProtected =
+          existingClean.sendEligibility === SendEligibility.DO_NOT_SEND &&
+          existingClean.doNotSendReason !== 'invalid';
+        const isAlreadySafe = existingClean.sendEligibility === SendEligibility.SAFE_TO_SEND;
+
+        if (!isHardProtected && !isAlreadySafe) {
+          await this.emailRepository.update(existingClean.id, {
+            emailDomain: existingClean.emailDomain || cleanDomain,
+            customerId: existingClean.customerId || effectiveCustomerId,
+            firstName: existingClean.firstName || emailRecord.firstName,
+            lastName: existingClean.lastName || emailRecord.lastName,
+            phone: existingClean.phone || emailRecord.phone,
+            city: existingClean.city || emailRecord.city,
+            country: existingClean.country || emailRecord.country,
+            hasTypo: false,
+            typoSuggestion: null,
+            typoResolutionStatus: null,
+            typoResolvedEmail: null,
+            typoResolutionNote: `Promoted from typo correction of ${emailRecord.email}`,
+            verificationStatus: VerificationStatus.UNKNOWN,
+            qualityScore: Math.max(Number(existingClean.qualityScore || 0), 50),
+            hasValidSyntax: true,
+            hasValidDns: true,
+            hasValidSmtp: false,
+            isDisposable: filterResult.isDisposable,
+            isRoleBased: filterResult.isRoleBased,
+            sendEligibility: SendEligibility.REVIEW,
+            doNotSendReason: 'external_validation_internal_smtp_failed',
+            lastValidationSource: ExternalValidationProvider.INTERNAL,
+            lastValidationAt: now,
+            lastVerifiedAt: now,
+          });
+        } else if (!existingClean.customerId && effectiveCustomerId) {
+          await this.emailRepository.update(existingClean.id, {
+            customerId: effectiveCustomerId,
+          });
+        }
+      } else {
+        await this.emailRepository.save(
+          this.emailRepository.create({
+            email: resolvedEmail,
+            emailDomain: cleanDomain,
+            customerId: effectiveCustomerId,
+            firstName: emailRecord.firstName,
+            lastName: emailRecord.lastName,
+            phone: emailRecord.phone,
+            city: emailRecord.city,
+            country: emailRecord.country,
+            acquisitionSource: emailRecord.acquisitionSource || 'typo_promoted',
+            acquisitionDate: emailRecord.acquisitionDate || now,
+            funnelStage: emailRecord.funnelStage,
+            hasTypo: false,
+            verificationStatus: filterResult.isDisposable
+              ? VerificationStatus.DISPOSABLE
+              : VerificationStatus.UNKNOWN,
+            qualityScore: filterResult.isDisposable ? 0 : 50,
+            hasValidSyntax: true,
+            hasValidDns: !filterResult.isDisposable,
+            hasValidSmtp: false,
+            isDisposable: filterResult.isDisposable,
+            isRoleBased: filterResult.isRoleBased,
+            sendEligibility: filterResult.isDisposable
+              ? SendEligibility.DO_NOT_SEND
+              : SendEligibility.REVIEW,
+            doNotSendReason: filterResult.isDisposable
+              ? 'disposable'
+              : 'external_validation_internal_smtp_failed',
+            lastValidationSource: ExternalValidationProvider.INTERNAL,
+            lastValidationAt: now,
+            lastVerifiedAt: now,
+            typoResolutionNote: `Promoted from typo correction of ${emailRecord.email}`,
+          }),
+        );
+      }
+
+      // 3. Mark the original misspelled row permanently do_not_send so it is never mailed or re-imported
+      await this.emailRepository.update(emailRecord.id, {
+        customerId: null,
         hasTypo: true,
         typoSuggestion: resolvedEmail,
         typoResolutionStatus: 'accepted' as TypoResolutionStatus,
         typoResolvedEmail: resolvedEmail,
         typoResolvedAt: now,
-        typoResolutionNote: options.note || null,
-        verificationStatus: VerificationStatus.RISKY,
-        qualityScore: Math.max(Number(emailRecord.qualityScore || 0), 55),
-        smtpErrorMessage: 'Typo suggestion accepted; external validation required before sending',
+        typoResolutionNote: options.note || `Promoted clean email ${resolvedEmail}`,
+        verificationStatus: VerificationStatus.INVALID,
+        qualityScore: 0,
+        sendEligibility: SendEligibility.DO_NOT_SEND,
+        doNotSendReason: 'typo_superseded_by_resolved_email',
+        lastValidationSource: ExternalValidationProvider.MANUAL,
+        lastValidationAt: now,
         lastVerifiedAt: now,
-      };
-      await this.emailRepository.update(emailRecord.id, {
-        ...updateData,
-        ...this.sendEligibilityService.buildUpdate({
-          verificationStatus: updateData.verificationStatus,
-          qualityScore: updateData.qualityScore,
-          hasTypo: true,
-          typoResolutionStatus: updateData.typoResolutionStatus,
-          isDisposable: emailRecord.isDisposable,
-          isRoleBased: emailRecord.isRoleBased,
-        }, ExternalValidationProvider.MANUAL),
+        smtpErrorMessage: `Superseded by promoted clean email ${resolvedEmail}`,
       });
     } else if (options.action === 'ignore') {
       const updateData = {

@@ -97,10 +97,17 @@ export class BounceRecoveryService {
           ...metadata,
         },
       });
+      if (
+        preview.reason === BounceRecoveryReason.DOMAIN_TYPO &&
+        preview.confidence === 'high' &&
+        existing.id
+      ) {
+        await this.approveCandidate(existing.id, 'Auto-approved high-confidence domain typo');
+      }
       return preview;
     }
 
-    await this.bounceRecoveryRepository.save(
+    const savedCandidate = await this.bounceRecoveryRepository.save(
       this.bounceRecoveryRepository.create({
         emailId: preview.emailId || null,
         customerId: preview.customerId || null,
@@ -114,6 +121,18 @@ export class BounceRecoveryService {
         metadata,
       }),
     );
+
+    if (
+      preview.reason === BounceRecoveryReason.DOMAIN_TYPO &&
+      preview.confidence === 'high' &&
+      savedCandidate?.id
+    ) {
+      await this.approveCandidate(savedCandidate.id, 'Auto-approved high-confidence domain typo');
+      this.logger.log(
+        `Auto-approved high-confidence domain typo bounce recovery ${preview.bouncedEmail} -> ${preview.suggestedEmail}`,
+      );
+      return preview;
+    }
 
     this.logger.warn(
       `Stored bounce recovery candidate ${preview.bouncedEmail} -> ${preview.suggestedEmail} (${preview.reason})`,
@@ -312,11 +331,25 @@ export class BounceRecoveryService {
 
     let emailRecord = existing;
     if (!protectedStatus) {
+      let effectiveCustomerId = candidate.customerId || existing?.customerId || null;
+      if (this.customerRepository?.findOne) {
+        const targetCustomer = await this.customerRepository.findOne({
+          where: { email: suggestedEmail },
+        });
+        if (targetCustomer?.id) {
+          effectiveCustomerId = targetCustomer.id;
+        } else if (candidate.customerId && (this.customerRepository as any).update) {
+          await (this.customerRepository as any).update(candidate.customerId, {
+            email: suggestedEmail,
+          });
+        }
+      }
+
       const emailDomain = suggestedEmail.split('@')[1] || null;
       const updateData = {
         email: suggestedEmail,
         emailDomain,
-        customerId: candidate.customerId || existing?.customerId || null,
+        customerId: effectiveCustomerId,
         firstName: existing?.firstName || candidate.customer?.first_name || candidate.metadata?.firstName || null,
         lastName: existing?.lastName || candidate.customer?.last_name || candidate.metadata?.lastName || null,
         fullName: existing?.fullName || candidate.metadata?.fullName || null,
@@ -324,19 +357,19 @@ export class BounceRecoveryService {
         acquisitionDate: existing?.acquisitionDate || new Date(),
         verificationStatus: VerificationStatus.PENDING,
         qualityScore: 50,
-        hasTypo: true,
-        typoSuggestion: candidate.bouncedEmail,
-        typoResolutionStatus: 'accepted' as const,
-        typoResolvedEmail: suggestedEmail,
+        hasTypo: false,
+        typoSuggestion: null,
+        typoResolutionStatus: null,
+        typoResolvedEmail: null,
         typoResolvedAt: new Date(),
-        typoResolutionNote: `Bounce recovery approved (${candidate.reason}); external validation required before marketing sends`,
-        smtpErrorMessage: 'Bounce recovery approved; external validation required before marketing sends',
+        typoResolutionNote: `Bounce recovery approved (${candidate.reason}) from ${candidate.bouncedEmail}`,
+        smtpErrorMessage: 'Bounce recovery promoted clean email; queued for local DNS + ZeroBounce validation',
         gmailCategory: existing?.gmailCategory || null,
         ...this.sendEligibilityService.buildUpdate({
           verificationStatus: VerificationStatus.PENDING,
           qualityScore: 50,
-          hasTypo: true,
-          typoResolutionStatus: 'accepted',
+          hasTypo: false,
+          hasCustomer: Boolean(effectiveCustomerId),
           gmailCategory: existing?.gmailCategory,
         }, ExternalValidationProvider.INTERNAL),
       };
