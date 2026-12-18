@@ -133,34 +133,6 @@
       <article class="ui-card import-source">
         <div class="ui-card__header">
           <div>
-            <h2 class="ui-card__title">WooCommerce domains</h2>
-            <p class="ui-card__subtitle">Existing direct import from configured stores</p>
-          </div>
-        </div>
-        <div class="ui-card__body">
-          <label class="ui-field">
-            <span class="ui-label">Domain</span>
-            <select class="ui-select" [(ngModel)]="selectedDomainId">
-              <option value="">All active domains</option>
-              <option *ngFor="let domain of domains" [value]="domain.id">
-                {{ domain.display_name || domain.domain_name }}
-              </option>
-            </select>
-          </label>
-          <button
-            class="ui-button"
-            type="button"
-            (click)="startWooCommerceImport()"
-            [disabled]="actionLoading === 'woocommerce'"
-          >
-            Import WooCommerce
-          </button>
-        </div>
-      </article>
-
-      <article class="ui-card import-source">
-        <div class="ui-card__header">
-          <div>
             <h2 class="ui-card__title">File imports</h2>
             <p class="ui-card__subtitle">Configured server paths for historical data</p>
           </div>

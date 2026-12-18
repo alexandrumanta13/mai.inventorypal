@@ -128,4 +128,63 @@ describe('EmailVerifierService', () => {
       }),
     );
   });
+
+  it('never probes outbound Port 25 when EMAIL_VERIFICATION_SMTP_ENABLED=false and queues DNS-valid customers for ZeroBounce', async () => {
+    const prev = process.env.EMAIL_VERIFICATION_SMTP_ENABLED;
+    process.env.EMAIL_VERIFICATION_SMTP_ENABLED = 'false';
+    try {
+      const emailRepository = {
+        findOne: jest.fn().mockResolvedValue({
+          id: 30,
+          email: 'office@firma.ro',
+          emailDomain: null,
+          customerId: 500,
+          hasTypo: false,
+          typoSuggestion: null,
+          typoResolutionStatus: null,
+          gmailCategory: null,
+        }),
+        update: jest.fn().mockResolvedValue({ affected: 1 }),
+      };
+      const historyRepository = { save: jest.fn().mockResolvedValue({ id: 2 }) };
+      const smtpValidator = { validate: jest.fn() };
+      const service = new EmailVerifierService(
+        emailRepository as any,
+        {} as any,
+        historyRepository as any,
+        { validate: jest.fn().mockReturnValue({ isValid: true }) } as any,
+        { validate: jest.fn().mockResolvedValue({ isValid: true }) } as any,
+        smtpValidator as any,
+        {
+          validate: jest.fn().mockReturnValue({
+            isDisposable: false,
+            isRoleBased: true,
+            hasSuggestedCorrection: false,
+            suggestedEmail: null,
+          }),
+        } as any,
+        new SendEligibilityService(),
+      );
+
+      const result = await service.verifyEmail('office@firma.ro');
+
+      expect(smtpValidator.validate).not.toHaveBeenCalled();
+      expect(result.status).toBe(VerificationStatus.UNKNOWN);
+      expect(emailRepository.update).toHaveBeenCalledWith(
+        30,
+        expect.objectContaining({
+          emailDomain: 'firma.ro',
+          verificationStatus: VerificationStatus.UNKNOWN,
+          sendEligibility: 'review',
+          doNotSendReason: 'external_validation_internal_smtp_failed',
+        }),
+      );
+    } finally {
+      if (prev === undefined) {
+        delete process.env.EMAIL_VERIFICATION_SMTP_ENABLED;
+      } else {
+        process.env.EMAIL_VERIFICATION_SMTP_ENABLED = prev;
+      }
+    }
+  });
 });

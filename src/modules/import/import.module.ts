@@ -8,7 +8,6 @@ import { EmailSource } from '../emails/entities/email-source.entity';
 import { Domain } from '../domains/entities/domain.entity';
 import { JsonImportService } from './services/json-import.service';
 import { CsvImportService } from './services/csv-import.service';
-import { WooCommerceImportService } from './services/woocommerce-import.service';
 import { InventoryPalImportService } from './services/inventorypal-import.service';
 import { InventoryPalImportProcessor } from './processors/inventorypal-import.processor';
 import { INVENTORYPAL_IMPORT_QUEUE } from './queues/inventorypal-import.queue';
@@ -40,10 +39,9 @@ const inventoryPalWorkerProviders = shouldRunImportWorkers()
   providers: [
     JsonImportService,
     CsvImportService,
-    WooCommerceImportService,
     InventoryPalImportService,
     ...inventoryPalWorkerProviders,
   ],
-  exports: [JsonImportService, CsvImportService, WooCommerceImportService, InventoryPalImportService],
+  exports: [JsonImportService, CsvImportService, InventoryPalImportService],
 })
 export class ImportModule {}

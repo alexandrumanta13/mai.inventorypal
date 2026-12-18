@@ -223,19 +223,6 @@ export class ImportComponent implements OnInit {
     });
   }
 
-  startWooCommerceImport() {
-    const endpoint = this.selectedDomainId
-      ? `/api/imports/woocommerce/${this.selectedDomainId}`
-      : '/api/imports/woocommerce';
-
-    const label = this.selectedDomainId ? 'selected WooCommerce domain' : 'all active WooCommerce domains';
-    if (!confirm(`Start import from ${label}?`)) {
-      return;
-    }
-
-    this.startAction('woocommerce', endpoint, {});
-  }
-
   startCsvImport() {
     if (!confirm('Start CSV import from the configured server path?')) {
       return;

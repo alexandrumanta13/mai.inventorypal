@@ -112,4 +112,42 @@ describe('SendEligibilityService', () => {
     });
     expect(update.lastValidationAt).toBeInstanceOf(Date);
   });
+
+  it('hard-suppresses abusive emails as do_not_send instead of review', () => {
+    expect(
+      service.calculate({
+        verificationStatus: VerificationStatus.RISKY,
+        gmailCategory: 'abuse',
+      }),
+    ).toEqual({
+      sendEligibility: SendEligibility.DO_NOT_SEND,
+      doNotSendReason: 'abuse_detected',
+    });
+  });
+
+  it('allows role-based addresses (office@, contact@) for real customers while keeping non-customer role addresses in review', () => {
+    expect(
+      service.calculate({
+        verificationStatus: VerificationStatus.VALID,
+        qualityScore: 80,
+        isRoleBased: true,
+        hasCustomer: false,
+      }),
+    ).toEqual({
+      sendEligibility: SendEligibility.REVIEW,
+      doNotSendReason: 'role_based',
+    });
+
+    expect(
+      service.calculate({
+        verificationStatus: VerificationStatus.VALID,
+        qualityScore: 80,
+        isRoleBased: true,
+        hasCustomer: true,
+      }),
+    ).toEqual({
+      sendEligibility: SendEligibility.SAFE_TO_SEND,
+      doNotSendReason: null,
+    });
+  });
 });

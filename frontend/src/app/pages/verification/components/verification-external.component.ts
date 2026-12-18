@@ -163,7 +163,8 @@ export class VerificationExternalComponent implements OnChanges {
   externalImportLoading = false;
 
   zeroBounceCredits: ZeroBounceCredits = { configured: false, credits: null, validKey: null };
-  zeroBounceSegment: ZeroBounceSegment = 'typo_resolved';
+  zeroBounceSegment: ZeroBounceSegment = 'external_review';
+  zeroBounceBulkCount = 500;
   zeroBouncePageSize = 25;
   zeroBouncePage = 1;
   zeroBounceSearch = '';
@@ -277,6 +278,83 @@ export class VerificationExternalComponent implements OnChanges {
       },
       error: (error) => {
         this.errorMessage = error?.error?.message || 'ZeroBounce validation could not be completed.';
+        this.zeroBounceLoading = '';
+      },
+    });
+  }
+
+  exportZeroBounceCsv(): void {
+    this.zeroBounceLoading = 'export';
+    this.clearMessages();
+    this.http.get('/api/verification/zerobounce/export-csv', {
+      params: {
+        segment: this.zeroBounceSegment,
+        search: this.zeroBounceAppliedSearch,
+      },
+      responseType: 'blob',
+      observe: 'response',
+    }).subscribe({
+      next: (response) => {
+        const blob = response.body;
+        if (!blob) {
+          this.errorMessage = 'ZeroBounce CSV export returned empty data.';
+          this.zeroBounceLoading = '';
+          return;
+        }
+        const disposition = response.headers.get('content-disposition') || '';
+        const filenameMatch = disposition.match(/filename="([^"]+)"/);
+        const filename = filenameMatch?.[1] || `mailpal-zerobounce-${this.zeroBounceSegment}.csv`;
+        const total = response.headers.get('x-export-total') || '';
+
+        const url = window.URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = filename;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.URL.revokeObjectURL(url);
+
+        this.actionMessage = `Downloaded ${filename}${total ? ` (${Number(total).toLocaleString()} real customer emails)` : ''}.`;
+        this.zeroBounceLoading = '';
+      },
+      error: () => {
+        this.errorMessage = 'ZeroBounce CSV export could not be downloaded.';
+        this.zeroBounceLoading = '';
+      },
+    });
+  }
+
+  runZeroBounceBulkValidation(): void {
+    const requested = Math.min(Math.max(Math.trunc(Number(this.zeroBounceBulkCount) || 500), 1), 2000);
+    const available = this.zeroBounceCredits.credits;
+    if (available !== null && available <= 0) {
+      this.errorMessage = 'ZeroBounce has 0 available credits. Top up credits or use Export CSV.';
+      return;
+    }
+    const effective = available !== null ? Math.min(requested, available) : requested;
+    if (!confirm(`Auto-validate up to ${effective} customer emails in "${this.zeroBounceSegment}" via ZeroBounce API (in batches of 100)?`)) {
+      return;
+    }
+
+    this.zeroBounceLoading = 'bulk';
+    this.clearMessages();
+    this.http.post<any>('/api/verification/zerobounce/validate-bulk', {
+      segment: this.zeroBounceSegment,
+      maxCount: effective,
+      search: this.zeroBounceAppliedSearch,
+    }).subscribe({
+      next: (response) => {
+        const res = response.result || {};
+        this.actionMessage = `ZeroBounce bulk completed (${res.batchesRun || 0} batches): ${res.submitted || 0} submitted, ${res.updated || 0} updated. Remaining credits: ${res.creditsRemaining ?? 'unknown'}.`;
+        this.selectedZeroBounceIds.clear();
+        this.historyLoaded = false;
+        this.overviewChanged.emit();
+        this.refreshZeroBounceCredits();
+        this.previewZeroBounceSegment(true);
+      },
+      error: (error) => {
+        this.errorMessage = error?.error?.message || 'ZeroBounce bulk validation failed.';
         this.zeroBounceLoading = '';
       },
     });

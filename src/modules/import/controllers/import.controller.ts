@@ -17,7 +17,6 @@ import { ConfigService } from '@nestjs/config';
 import { Public } from '@modules/auth/decorators/public.decorator';
 import { JsonImportService } from '../services/json-import.service';
 import { CsvImportService } from '../services/csv-import.service';
-import { WooCommerceImportService } from '../services/woocommerce-import.service';
 import { InventoryPalImportService } from '../services/inventorypal-import.service';
 
 @Controller('imports')
@@ -27,7 +26,6 @@ export class ImportController {
   constructor(
     private readonly jsonImportService: JsonImportService,
     private readonly csvImportService: CsvImportService,
-    private readonly wooCommerceImportService: WooCommerceImportService,
     private readonly inventoryPalImportService: InventoryPalImportService,
     private readonly configService: ConfigService,
   ) {}
@@ -278,38 +276,6 @@ export class ImportController {
         createdAt: job.createdAt,
         completedAt: job.completedAt,
       })),
-    };
-  }
-
-  /**
-   * Import customers from specific WooCommerce domain
-   * POST /api/imports/woocommerce/:domainId
-   */
-  @Post('woocommerce/:domainId')
-  async importFromWooCommerceDomain(@Param('domainId', ParseIntPipe) domainId: number) {
-    this.logger.log(`Starting WooCommerce import from domain ID ${domainId}`);
-
-    const result = await this.wooCommerceImportService.importFromDomain(domainId);
-
-    return {
-      success: true,
-      result,
-    };
-  }
-
-  /**
-   * Import customers from ALL active WooCommerce domains
-   * POST /api/imports/woocommerce
-   */
-  @Post('woocommerce')
-  async importFromAllWooCommerceDomains() {
-    this.logger.log('Starting WooCommerce import from all active domains');
-
-    const result = await this.wooCommerceImportService.importFromAllDomains();
-
-    return {
-      success: true,
-      ...result,
     };
   }
 

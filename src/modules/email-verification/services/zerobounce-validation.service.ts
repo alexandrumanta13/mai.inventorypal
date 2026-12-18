@@ -390,10 +390,154 @@ export class ZeroBounceValidationService {
     };
   }
 
+  async exportSegmentCsv(options: {
+    segment?: ZeroBounceSegment;
+    search?: string;
+  }): Promise<{
+    filename: string;
+    segment: ZeroBounceSegment;
+    total: number;
+    csv: string;
+  }> {
+    const segment = this.normalizeSegment(options.segment);
+    const search = this.normalizeSearch(options.search);
+    const query = this.buildSegmentQuery(segment);
+
+    if (search) {
+      query.andWhere(
+        `(
+          email.email LIKE :queueSearch
+          OR email.typoResolvedEmail LIKE :queueSearch
+          OR email.typoSuggestion LIKE :queueSearch
+          OR email.acquisitionSource LIKE :queueSearch
+        )`,
+        { queueSearch: `%${search}%` },
+      );
+    }
+
+    const rows = await query
+      .select([
+        'email.id',
+        'email.email',
+        'email.emailDomain',
+        'email.typoResolvedEmail',
+        'email.acquisitionSource',
+      ])
+      .getMany();
+
+    const escapeCsv = (value: unknown) => {
+      const str = String(value ?? '');
+      return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+    };
+
+    const seenEmails = new Set<string>();
+    const csvLines = ['email,email_id,original_email,domain,source'];
+    for (const row of rows) {
+      const originalEmail = this.normalizeEmail(row.email);
+      const targetEmail = segment === 'typo_resolved'
+        ? this.normalizeEmail(row.typoResolvedEmail) || originalEmail
+        : originalEmail;
+      if (!targetEmail || seenEmails.has(targetEmail)) {
+        continue;
+      }
+      seenEmails.add(targetEmail);
+      const domain = row.emailDomain || targetEmail.split('@')[1] || '';
+      csvLines.push([
+        escapeCsv(targetEmail),
+        escapeCsv(row.id),
+        escapeCsv(originalEmail),
+        escapeCsv(domain),
+        escapeCsv(row.acquisitionSource || ''),
+      ].join(','));
+    }
+
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    return {
+      filename: `mailpal-zerobounce-${segment}-${dateStamp}.csv`,
+      segment,
+      total: seenEmails.size,
+      csv: `${csvLines.join('\n')}\n`,
+    };
+  }
+
+  async validateBulkSegment(options: {
+    segment?: ZeroBounceSegment;
+    maxCount?: number;
+    search?: string;
+  }): Promise<{
+    segment: ZeroBounceSegment;
+    batchesRun: number;
+    submitted: number;
+    updated: number;
+    creditsBefore: number | null;
+    creditsRemaining: number | null;
+  }> {
+    const segment = this.normalizeSegment(options.segment);
+    const maxCount = Math.min(Math.max(Math.trunc(Number(options.maxCount) || 500), 1), 2000);
+    const creditCheck = await this.getCreditBalance();
+    if (!creditCheck.configured || creditCheck.validKey === false) {
+      throw new BadRequestException('ZEROBOUNCE_API_KEY is missing or invalid');
+    }
+
+    let remainingBudget = creditCheck.credits !== null
+      ? Math.min(maxCount, Math.max(0, creditCheck.credits))
+      : maxCount;
+
+    if (remainingBudget <= 0) {
+      throw new BadRequestException('ZeroBounce has 0 available credits.');
+    }
+
+    let batchesRun = 0;
+    let submitted = 0;
+    let updated = 0;
+
+    while (remainingBudget > 0) {
+      const batchLimit = Math.min(this.maxBatchSize, remainingBudget);
+      const preview = await this.previewSegment({
+        segment,
+        limit: batchLimit,
+        offset: 0,
+        search: options.search,
+        includeCredits: false,
+      });
+
+      if (!preview.rows.length) {
+        break;
+      }
+
+      const emailIds = preview.rows.map((row) => row.id);
+      const runResult = await this.validateSegment({
+        segment,
+        emailIds,
+        dryRun: false,
+      });
+
+      batchesRun += 1;
+      submitted += runResult.submitted;
+      updated += Number(runResult.importResult?.updated || 0);
+      remainingBudget -= emailIds.length;
+
+      if (emailIds.length < batchLimit) {
+        break;
+      }
+    }
+
+    const afterCredits = await this.getCreditBalance();
+    return {
+      segment,
+      batchesRun,
+      submitted,
+      updated,
+      creditsBefore: creditCheck.credits,
+      creditsRemaining: afterCredits.credits,
+    };
+  }
+
   private buildSegmentQuery(segment: ZeroBounceSegment): SelectQueryBuilder<Email> {
     const query = this.emailRepository
       .createQueryBuilder('email')
       .where('email.email IS NOT NULL')
+      .andWhere('email.customerId IS NOT NULL')
       .andWhere('email.email LIKE :emailPattern', { emailPattern: '%@%' })
       .andWhere('(email.lastValidationSource IS NULL OR email.lastValidationSource != :zerobounce)', {
         zerobounce: ExternalValidationProvider.ZEROBOUNCE,

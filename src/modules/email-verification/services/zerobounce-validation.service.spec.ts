@@ -373,6 +373,36 @@ describe('ZeroBounceValidationService', () => {
         errors: [],
       });
   });
+
+  it('restricts ZeroBounce queues strictly to real customers and exports clean deduplicated CSV', async () => {
+    const query = createQueryBuilderMock({
+      count: 2,
+      rows: [
+        {
+          id: 101,
+          email: 'buyer@gmail.com',
+          emailDomain: 'gmail.com',
+          typoResolvedEmail: null,
+          acquisitionSource: 'supplikit_orders',
+        },
+        {
+          id: 102,
+          email: 'buyer@gmail.com',
+          emailDomain: 'gmail.com',
+          typoResolvedEmail: null,
+          acquisitionSource: 'supplikit_orders',
+        },
+      ],
+    });
+    emailRepository.createQueryBuilder.mockReturnValue(query);
+
+    const exported = await service.exportSegmentCsv({ segment: 'external_review' });
+
+    expect(query.andWhere).toHaveBeenCalledWith('email.customerId IS NOT NULL');
+    expect(exported.total).toBe(1);
+    expect(exported.csv).toContain('email,email_id,original_email,domain,source');
+    expect(exported.csv).toContain('buyer@gmail.com,101,buyer@gmail.com,gmail.com,supplikit_orders');
+  });
 });
 
 function createQueryBuilderMock(options: { count: number; rows: any[] }) {

@@ -9,12 +9,14 @@ import {
   Logger,
   Headers,
   HttpCode,
+  Res,
   UnauthorizedException,
 } from '@nestjs/common';
+import { FastifyReply } from 'fastify';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { Repository, In, IsNull, Not } from 'typeorm';
 import { Email } from '@modules/emails/entities/email.entity';
 import { VerificationHistory } from '../entities/verification-history.entity';
 import { EmailValidationBatch } from '../entities/email-validation-batch.entity';
@@ -309,6 +311,39 @@ export class VerificationController {
     };
   }
 
+  @Get('zerobounce/export-csv')
+  async exportZeroBounceSegmentCsv(
+    @Res() reply: FastifyReply,
+    @Query('segment') segment?: ZeroBounceSegment,
+    @Query('search') search?: string,
+  ) {
+    const exported = await this.zeroBounceValidationService.exportSegmentCsv({
+      segment,
+      search,
+    });
+    reply
+      .header('Content-Type', 'text/csv; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="${exported.filename}"`)
+      .header('X-Export-Total', String(exported.total))
+      .send(exported.csv);
+  }
+
+  @Post('zerobounce/validate-bulk')
+  async validateZeroBounceBulk(
+    @Body('segment') segment?: ZeroBounceSegment,
+    @Body('maxCount') maxCount?: number,
+    @Body('search') search?: string,
+  ) {
+    return {
+      success: true,
+      result: await this.zeroBounceValidationService.validateBulkSegment({
+        segment,
+        maxCount,
+        search,
+      }),
+    };
+  }
+
   @Post('zerobounce/exclude')
   async excludeZeroBounceCandidate(
     @Body('emailId') emailId?: number,
@@ -425,13 +460,15 @@ export class VerificationController {
   async startVerification(
     @Body('limit') limit?: number,
     @Body('skipSmtp') skipSmtp?: boolean,
+    @Body('customersOnly') customersOnly?: boolean,
   ) {
     this.logger.log('Starting verification batch process');
 
-    // Get pending emails from database
+    // Default strictly to real customers so the 1.86M legacy no-customer rows are never queued
     const pendingEmails = await this.emailRepository.find({
       where: {
         verificationStatus: VerificationStatus.PENDING,
+        ...(customersOnly === false ? {} : { customerId: Not(IsNull()) }),
       },
       take: limit || 1000,
       select: ['id', 'email'],

@@ -95,6 +95,7 @@ export function validateEnv(config: Record<string, unknown>): Record<string, unk
   validateInteger(config, 'MARKETING_CONSENT_WEBHOOK_MAX_SKEW_SECONDS', errors, { min: 30 });
   validateBoolean(config, 'DB_LOGGING', errors);
   validateBoolean(config, 'DB_SYNCHRONIZE', errors);
+  validateBoolean(config, 'EMAIL_VERIFICATION_SMTP_ENABLED', errors);
   validateBoolean(config, 'ALLOW_PUBLIC_REGISTRATION', errors);
   validateBoolean(config, 'MARKETING_SES_SEND_ENABLED', errors);
   validateBoolean(config, 'MARKETING_CAMPAIGN_REQUIRE_CONSENT', errors);

@@ -153,12 +153,51 @@ export class EmailVerifierService {
       return result;
     }
 
-    // Layer 3: SMTP Validation (optional, can be skipped for faster processing)
+    // Layer 3: SMTP Validation (disabled on Hetzner when EMAIL_VERIFICATION_SMTP_ENABLED=false)
     let smtpResult = null;
     let hasValidSmtp = false;
     let smtpExternalReviewReason: string | null = null;
+    const smtpProbingEnabled = this.isSmtpProbingEnabled();
 
-    if (!skipSmtp) {
+    if (!skipSmtp && !smtpProbingEnabled) {
+      if (filterResult.hasSuggestedCorrection) {
+        const typoResult = this.createResult(
+          normalizedEmail,
+          VerificationStatus.RISKY,
+          45,
+          syntaxResult.isValid,
+          dnsResult.isValid,
+          false,
+          filterResult.isDisposable,
+          filterResult.isRoleBased,
+          filterResult.suggestedEmail,
+          {
+            syntax: syntaxResult,
+            dns: dnsResult,
+            smtp: {
+              isValid: false,
+              isValidMailbox: false,
+              skippedPort25: true,
+              reason: 'Port 25 SMTP probing disabled; typo detected first',
+            },
+            filter: filterResult,
+          },
+          Date.now() - startTime,
+        );
+        await this.saveVerification(normalizedEmail, typoResult);
+        return typoResult;
+      }
+
+      smtpExternalReviewReason = 'port25_disabled_zerobounce_required';
+      smtpResult = {
+        isValid: false,
+        isValidMailbox: false,
+        skippedPort25: true,
+        reason: 'Outbound Port 25 SMTP probing disabled; queued for ZeroBounce validation',
+        requiresExternalValidation: true,
+        externalReviewReason: smtpExternalReviewReason,
+      };
+    } else if (!skipSmtp) {
       try {
         smtpResult = await this.smtpValidator.validate(normalizedEmail);
         hasValidSmtp = smtpResult.isValidMailbox;
@@ -674,6 +713,10 @@ export class EmailVerifierService {
     return VerificationStatus.VALID;
   }
 
+  private isSmtpProbingEnabled(): boolean {
+    return process.env.EMAIL_VERIFICATION_SMTP_ENABLED !== 'false';
+  }
+
   private getSmtpExternalReviewReason(email: string, reason?: string): string | null {
     const domain = extractEmailDomain(email);
 
@@ -808,8 +851,10 @@ export class EmailVerifierService {
           ? 'pending'
           : emailRecord.typoResolutionStatus;
 
-      // Update email record
+      // Update email record (also backfill emailDomain if null)
+      const resolvedDomain = emailRecord.emailDomain || extractEmailDomain(email) || null;
       await this.emailRepository.update(emailRecord.id, {
+        emailDomain: resolvedDomain,
         verificationStatus: result.status,
         qualityScore: result.qualityScore,
         hasValidSyntax: result.hasValidSyntax,
@@ -828,6 +873,7 @@ export class EmailVerifierService {
           typoResolutionStatus: nextTypoResolutionStatus,
           isDisposable: result.isDisposable,
           isRoleBased: result.isRoleBased,
+          hasCustomer: Boolean(emailRecord.customerId),
           hasValidSyntax: result.hasValidSyntax,
           hasValidDns: result.hasValidDns,
           hasValidSmtp: result.hasValidSmtp,

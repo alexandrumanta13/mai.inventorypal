@@ -75,6 +75,24 @@
         <button
           class="ui-button"
           type="button"
+          (click)="exportZeroBounceCsv()"
+          [disabled]="zeroBounceLoading !== '' || !(zeroBouncePreview?.total)"
+        >
+          <span class="ui-spinner ui-spinner--button" *ngIf="zeroBounceLoading === 'export'" aria-hidden="true"></span>
+          Export CSV ({{ zeroBouncePreview?.total || 0 | number }})
+        </button>
+        <button
+          class="ui-button"
+          type="button"
+          (click)="runZeroBounceBulkValidation()"
+          [disabled]="zeroBounceLoading !== '' || !(zeroBouncePreview?.total) || !zeroBounceCredits.configured"
+        >
+          <span class="ui-spinner ui-spinner--button" *ngIf="zeroBounceLoading === 'bulk'" aria-hidden="true"></span>
+          Auto-batch (up to 500)
+        </button>
+        <button
+          class="ui-button"
+          type="button"
           (click)="selectZeroBouncePilot()"
           [disabled]="zeroBounceLoading !== '' || (zeroBouncePreview?.rows?.length || 0) < 5"
         >

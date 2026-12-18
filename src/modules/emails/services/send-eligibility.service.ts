@@ -12,6 +12,7 @@ export interface SendEligibilityInput {
   typoResolutionStatus?: 'pending' | 'accepted' | 'ignored' | null;
   isDisposable?: boolean | null;
   isRoleBased?: boolean | null;
+  hasCustomer?: boolean | null;
   hasValidSyntax?: boolean | null;
   hasValidDns?: boolean | null;
   hasValidSmtp?: boolean | null;
@@ -44,10 +45,7 @@ export class SendEligibilityService {
     }
 
     if (input.gmailCategory === 'abuse') {
-      return {
-        sendEligibility: SendEligibility.REVIEW,
-        doNotSendReason: 'abuse_detected',
-      };
+      return this.doNotSend('abuse_detected');
     }
 
     if (input.hasTypo) {
@@ -71,7 +69,7 @@ export class SendEligibilityService {
       };
     }
 
-    if (input.isRoleBased) {
+    if (input.isRoleBased && !input.hasCustomer) {
       return {
         sendEligibility: SendEligibility.REVIEW,
         doNotSendReason: 'role_based',
@@ -126,6 +124,7 @@ export class SendEligibilityService {
       typoResolutionStatus: email.typoResolutionStatus,
       isDisposable: email.isDisposable,
       isRoleBased: email.isRoleBased,
+      hasCustomer: Boolean(email.customerId),
       hasValidSyntax: email.hasValidSyntax,
       hasValidDns: email.hasValidDns,
       hasValidSmtp: email.hasValidSmtp,
