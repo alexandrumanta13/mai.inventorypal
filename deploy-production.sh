@@ -36,7 +36,7 @@ if [ "${SKIP_LOCAL_PREFLIGHT:-false}" != "true" ]; then
 fi
 
 echo -e "${GREEN}Step 2: Remote pre-deploy verification & release backup${NC}"
-ENV_SHA_BEFORE="$(mailpal_ssh "sudo sha256sum '${MAILPAL_SHARED_DIR}/.env.production' | awk '{print \$1}'")"
+ENV_SHA_BEFORE="$(mailpal_ssh "sudo -u '${MAILPAL_RUNTIME_USER}' sha256sum '${MAILPAL_SHARED_DIR}/.env.production' | awk '{print \$1}'")"
 if [ -z "${ENV_SHA_BEFORE}" ]; then
   echo -e "${RED}Error: could not read SHA-256 of ${MAILPAL_SHARED_DIR}/.env.production${NC}"
   exit 1
@@ -148,7 +148,7 @@ EOF
 echo ""
 
 echo -e "${GREEN}Step 5: Verify env integrity & reload PM2 processes${NC}"
-ENV_SHA_AFTER="$(mailpal_ssh "sudo sha256sum '${MAILPAL_SHARED_DIR}/.env.production' | awk '{print \$1}'")"
+ENV_SHA_AFTER="$(mailpal_ssh "sudo -u '${MAILPAL_RUNTIME_USER}' sha256sum '${MAILPAL_SHARED_DIR}/.env.production' | awk '{print \$1}'")"
 if [ "${ENV_SHA_BEFORE}" != "${ENV_SHA_AFTER}" ]; then
   echo -e "${RED}CRITICAL: ${MAILPAL_SHARED_DIR}/.env.production SHA-256 changed unexpectedly! Aborting PM2 reload.${NC}"
   exit 1
