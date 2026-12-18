@@ -2,23 +2,7 @@
   display: block;
 }
 
-.template-library {
-  max-width: 1440px;
-  margin: 0 auto;
-  padding: 28px;
-  color: var(--color-text);
-}
-
-h2 {
-  margin: 0;
-  font-size: 21px;
-}
-
-p {
-  margin: 8px 0 0;
-  color: var(--color-muted);
-  font-size: 15px;
-}
+h2 { margin: 0; font-size: 15px; font-weight: 600; }
 
 .template-library__toolbar {
   display: flex;
@@ -92,11 +76,11 @@ p {
   display: inline-flex;
   padding: 5px 9px;
   border: 1px solid var(--color-border);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   color: var(--color-muted);
   background: var(--color-surface-muted);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .template-library__status--active {
@@ -134,7 +118,7 @@ p {
   margin: 22px 0 8px;
   color: var(--color-muted);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .template-library__modal-actions {
@@ -153,11 +137,7 @@ p {
 }
 
 @media (max-width: 760px) {
-  .template-library {
-    padding: 18px;
-  }
-
-  .template-library__table {
+    .template-library__table {
     min-width: 900px;
   }
 }

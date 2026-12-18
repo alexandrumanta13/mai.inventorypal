@@ -1,31 +1,14 @@
-<section class="ui-page dashboard-page">
+<section class="ui-page dashboard">
   <header class="ui-hero">
     <div>
       <h1 class="ui-title">Dashboard</h1>
-      <p class="ui-subtitle">
-        A single view for list quality, verification queues, import activity and Gmail readiness.
-      </p>
       @if (lastUpdated) {
-        <p class="dashboard-page__updated">Last refreshed {{ lastUpdated | date:'shortTime' }}</p>
+        <p class="ui-subtitle">Updated at {{ lastUpdated | date:'HH:mm' }}</p>
       }
     </div>
-
     <div class="ui-hero-actions">
       <button class="ui-button" type="button" (click)="loadCockpit()" [disabled]="loading">
-        Refresh
-      </button>
-      <button
-        class="ui-button ui-button--primary"
-        type="button"
-        (click)="startPendingVerification()"
-        [disabled]="actionLoading || getStatusCount('pending') === 0"
-      >
-        @if (actionLoading) {
-          <span class="ui-spinner ui-spinner--button" aria-hidden="true"></span>
-          Starting
-        } @else {
-          Verify pending
-        }
+        {{ loading ? 'Refreshing' : 'Refresh' }}
       </button>
     </div>
   </header>
@@ -33,254 +16,212 @@
   @if (errorMessage) {
     <div class="ui-notice ui-notice--error" role="alert">{{ errorMessage }}</div>
   }
+  @if (actionMessage) {
+    <div class="ui-notice" role="status">{{ actionMessage }}</div>
+  }
+  @if (!loading && unavailable.length) {
+    <div class="ui-notice ui-notice--warning" role="alert">
+      Could not load: {{ unavailable.join(', ') }}. Refresh to try again.
+    </div>
+  }
 
-  @if (loading) {
-    <div class="ui-loading">
-      <div>
-        <div class="ui-spinner"></div>
-        Loading cockpit...
-      </div>
+  @if (!lastUpdated) {
+    <div class="ui-card dashboard__skeleton" aria-busy="true" aria-label="Loading dashboard">
+      <div class="ui-skeleton"></div>
+      <div class="ui-skeleton"></div>
+      <div class="ui-skeleton"></div>
     </div>
   } @else {
-    <div class="ui-grid ui-grid--metrics">
-      <article class="ui-card ui-metric">
-        <div class="ui-metric__label">Total emails</div>
-        <div class="ui-metric__value">{{ stats.total | number }}</div>
-        <div class="ui-metric__meta">All imported records</div>
-      </article>
-
-      <article class="ui-card ui-metric">
-        <div class="ui-metric__label">Valid</div>
-        <div class="ui-metric__value">{{ getStatusCount('valid') | number }}</div>
-        <div class="ui-metric__meta">{{ getStatusPercentage('valid') }}% of list</div>
-      </article>
-
-      <article class="ui-card ui-metric">
-        <div class="ui-metric__label">Pending review</div>
-        <div class="ui-metric__value">{{ getStatusCount('pending') | number }}</div>
-        <div class="ui-metric__meta">{{ getStatusPercentage('pending') }}% waiting</div>
-      </article>
-
-      <article class="ui-card ui-metric">
-        <div class="ui-metric__label">Do not send</div>
-        <div class="ui-metric__value">
-          {{ getStatusCount('invalid') + getStatusCount('disposable') + getStatusCount('unsubscribed') | number }}
+    @if (sendEligibility; as list) {
+      <section class="ui-card list-health" aria-labelledby="list-health-title">
+        <div class="list-health__lead">
+          <div>
+            <h2 id="list-health-title">Safe to send</h2>
+            <p class="list-health__figure">{{ getEligibilityCount('safe_to_send') | number }}</p>
+            <p class="list-health__context">
+              {{ share(getEligibilityCount('safe_to_send')) }} of {{ list.total | number }} addresses pass validation. Campaigns also check marketing permission.
+            </p>
+          </div>
+          <a class="ui-button ui-button--primary" routerLink="/marketing/campaigns">Open campaigns</a>
         </div>
-        <div class="ui-metric__meta">Invalid, disposable, unsubscribed</div>
-      </article>
+
+        @if (list.total) {
+          <div class="list-health__bar" aria-hidden="true">
+            @for (state of states; track state.key) {
+              @if (getEligibilityCount(state.key); as count) {
+                <span
+                  [attr.data-state]="state.key"
+                  [style.flex-grow]="count"
+                  [title]="state.label + ': ' + (count | number) + ' (' + share(count) + ')'"
+                ></span>
+              }
+            }
+          </div>
+        }
+
+        <ul class="list-health__states">
+          @for (state of states; track state.key) {
+            <li>
+              <a routerLink="/emails" [queryParams]="{ eligibility: state.key }">
+                <span class="list-health__name"><i [attr.data-state]="state.key"></i>{{ state.label }}</span>
+                <strong>{{ getEligibilityCount(state.key) | number }}</strong>
+                <small>{{ share(getEligibilityCount(state.key)) }} · {{ state.hint }}</small>
+              </a>
+            </li>
+          }
+        </ul>
+      </section>
+    }
+
+    <div class="dashboard__columns">
+      <section class="ui-card" aria-labelledby="attention-title">
+        <div class="ui-card__header">
+          <h2 id="attention-title" class="ui-card__title">Needs attention</h2>
+        </div>
+        @if (attention.length) {
+          <ul class="attention">
+            @for (item of attention; track item.id) {
+              <li>
+                <i [attr.data-tone]="item.tone" aria-hidden="true"></i>
+                <div>
+                  <strong>{{ item.title }}</strong>
+                  <p>{{ item.detail }}</p>
+                </div>
+                @if (item.id === 'pending') {
+                  <button
+                    class="ui-button ui-button--sm"
+                    type="button"
+                    (click)="startPendingVerification()"
+                    [disabled]="actionLoading || isQueueBusy()"
+                  >
+                    @if (actionLoading) {
+                      <span class="ui-spinner ui-spinner--button" aria-hidden="true"></span>
+                    }
+                    {{ isQueueBusy() ? 'Verification running' : item.action }}
+                  </button>
+                } @else if (item.link) {
+                  <a class="ui-button ui-button--sm" [routerLink]="item.link" [queryParams]="item.query">{{ item.action }}</a>
+                }
+              </li>
+            }
+          </ul>
+        } @else {
+          <p class="ui-empty">
+            {{ unavailable.length ? 'Nothing found in the data that loaded.' : 'All clear. No failures, and no addresses waiting for a decision.' }}
+          </p>
+        }
+      </section>
+
+      <section class="ui-card" aria-labelledby="reasons-title">
+        <div class="ui-card__header">
+          <h2 id="reasons-title" class="ui-card__title">Why addresses are held back</h2>
+        </div>
+        @if (reasons.length) {
+          <ol class="reasons">
+            @for (reason of reasons; track reason.reason + reason.eligibility) {
+              <li>
+                <a
+                  routerLink="/emails"
+                  [queryParams]="{ eligibility: reason.eligibility, reason: reason.reason }"
+                  [title]="getEligibilityLabel(reason.eligibility)"
+                >
+                  <span>{{ getReasonLabel(reason.reason) }}</span>
+                  <strong>{{ reason.count | number }}</strong>
+                  <span class="reasons__track" aria-hidden="true">
+                    <i [attr.data-state]="reason.eligibility" [style.width.%]="(reason.count / reasons[0].count) * 100"></i>
+                  </span>
+                </a>
+              </li>
+            }
+          </ol>
+        } @else {
+          <p class="ui-empty">{{ sendEligibility ? 'No addresses are held back.' : 'Reasons could not be loaded.' }}</p>
+        }
+      </section>
     </div>
 
-    <article class="ui-card dashboard-eligibility">
-      <div class="ui-card__header">
-        <div>
-          <h2 class="ui-card__title">Send eligibility</h2>
-          <p class="ui-card__subtitle">Campaign gate based on validation, suppression and typo state</p>
-        </div>
-        <span class="ui-badge" [ngClass]="getEligibilityCount('review') > 0 ? 'ui-badge--warning' : 'ui-badge--success'">
-          {{ getEligibilityCount('review') | number }} review
-        </span>
-      </div>
-
-      <div class="ui-card__body dashboard-eligibility__body">
-        <div class="dashboard-eligibility__meters">
-          <div class="dashboard-eligibility__meter dashboard-eligibility__meter--safe">
-            <span>Safe</span>
-            <strong>{{ getEligibilityCount('safe_to_send') | number }}</strong>
-            <small>{{ getEligibilityPercentage('safe_to_send') }}%</small>
-            <div class="ui-progress">
-              <div class="ui-progress__bar" [style.width.%]="getEligibilityPercentage('safe_to_send')"></div>
-            </div>
-          </div>
-
-          <div class="dashboard-eligibility__meter dashboard-eligibility__meter--pending">
-            <span>Pending</span>
-            <strong>{{ getEligibilityCount('pending') | number }}</strong>
-            <small>{{ getEligibilityPercentage('pending') }}%</small>
-            <div class="ui-progress">
-              <div class="ui-progress__bar" [style.width.%]="getEligibilityPercentage('pending')"></div>
-            </div>
-          </div>
-
-          <div class="dashboard-eligibility__meter dashboard-eligibility__meter--review">
-            <span>Review</span>
-            <strong>{{ getEligibilityCount('review') | number }}</strong>
-            <small>{{ getEligibilityPercentage('review') }}%</small>
-            <div class="ui-progress">
-              <div class="ui-progress__bar" [style.width.%]="getEligibilityPercentage('review')"></div>
-            </div>
-          </div>
-
-          <div class="dashboard-eligibility__meter dashboard-eligibility__meter--blocked">
-            <span>Blocked</span>
-            <strong>{{ getEligibilityCount('do_not_send') | number }}</strong>
-            <small>{{ getEligibilityPercentage('do_not_send') }}%</small>
-            <div class="ui-progress">
-              <div class="ui-progress__bar" [style.width.%]="getEligibilityPercentage('do_not_send')"></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="dashboard-eligibility__reasons">
-          @if (sendEligibility.byReason.length > 0) {
-            <div
-              class="dashboard-eligibility__reason"
-              *ngFor="let reason of sendEligibility.byReason.slice(0, 6)"
-            >
-              <span>{{ getReasonLabel(reason.reason) }}</span>
-              <strong>{{ reason.count | number }}</strong>
-              <small>{{ getEligibilityLabel(reason.eligibility) }}</small>
-            </div>
-          } @else {
-            <div class="ui-empty">No eligibility reasons yet.</div>
-          }
-        </div>
-      </div>
-    </article>
-
-    <div class="dashboard-page__panel-grid">
-      <article class="ui-card dashboard-panel dashboard-panel--strong">
+    <div class="dashboard__columns">
+      <section class="ui-card" aria-labelledby="imports-title">
         <div class="ui-card__header">
-          <div>
-            <h2 class="ui-card__title">Verification queue</h2>
-            <p class="ui-card__subtitle">Current BullMQ workload</p>
-          </div>
-          <span class="ui-badge" [ngClass]="queue.failed > 0 ? 'ui-badge--danger' : 'ui-badge--success'">
-            {{ queue.failed > 0 ? 'Needs review' : 'Healthy' }}
-          </span>
+          <h2 id="imports-title" class="ui-card__title">Recent imports</h2>
+          <a class="ui-link" routerLink="/import">All imports</a>
         </div>
-        <div class="ui-card__body">
-          <div class="dashboard-queue">
-            <div>
-              <span>Waiting</span>
-              <strong>{{ queue.waiting | number }}</strong>
-            </div>
-            <div>
-              <span>Active</span>
-              <strong>{{ queue.active | number }}</strong>
-            </div>
-            <div>
-              <span>Failed</span>
-              <strong>{{ queue.failed | number }}</strong>
-            </div>
-          </div>
-
-          <div class="ui-progress" aria-label="Queue load">
-            <div class="ui-progress__bar" [style.width.%]="getQueueLoad()"></div>
-          </div>
-        </div>
-      </article>
-
-      <article class="ui-card dashboard-panel">
-        <div class="ui-card__header">
-          <div>
-            <h2 class="ui-card__title">Gmail connection</h2>
-            <p class="ui-card__subtitle">OAuth and refresh token status</p>
-          </div>
-          <span class="ui-badge" [ngClass]="isGmailReady() ? 'ui-badge--success' : 'ui-badge--warning'">
-            {{ isGmailReady() ? 'Ready' : 'Needs setup' }}
-          </span>
-        </div>
-        <div class="ui-card__body">
-          <p class="dashboard-page__muted">{{ gmailStatus.message || 'Gmail status unavailable.' }}</p>
-          <div class="dashboard-mini-stats">
-            <span [class.dashboard-mini-stats__on]="gmailStatus.configured">Credentials</span>
-            <span [class.dashboard-mini-stats__on]="gmailStatus.hasRefreshToken">Refresh token</span>
-          </div>
-
-          @if (gmailScanStats) {
-            <div class="dashboard-gmail-scan">
-              <div>
-                <span>Scanned</span>
-                <strong>{{ gmailScanStats.scanned | number }}</strong>
-                <small>{{ getGmailScanCoverage() }}% of email table</small>
-              </div>
-              <div>
-                <span>Last 24h</span>
-                <strong>{{ gmailScanStats.recentScans.last24h | number }}</strong>
-                <small>Processed by Gmail scan</small>
-              </div>
-            </div>
-
-            <div class="dashboard-gmail-categories">
-              <span>Orders {{ gmailScanStats.byCategory.order | number }}</span>
-              <span>Unsub {{ gmailScanStats.byCategory.unsubscribe | number }}</span>
-              <span>Abuse {{ gmailScanStats.byCategory.abuse | number }}</span>
-              <span>Bounce {{ gmailScanStats.byCategory.bounce | number }}</span>
-            </div>
-          }
-        </div>
-      </article>
-
-      <article class="ui-card dashboard-panel">
-        <div class="ui-card__header">
-          <div>
-            <h2 class="ui-card__title">Deliverability</h2>
-            <p class="ui-card__subtitle">Send-readiness split</p>
-          </div>
-        </div>
-        <div class="ui-card__body dashboard-deliverability">
-          <div>
-            <strong>{{ deliverability.safeToSend | number }}</strong>
-            <span>Safe</span>
-            <small>{{ getDeliverabilityPercentage('safeToSend') }}%</small>
-          </div>
-          <div>
-            <strong>{{ deliverability.risky | number }}</strong>
-            <span>Risky</span>
-            <small>{{ getDeliverabilityPercentage('risky') }}%</small>
-          </div>
-          <div>
-            <strong>{{ deliverability.doNotSend | number }}</strong>
-            <span>Blocked</span>
-            <small>{{ getDeliverabilityPercentage('doNotSend') }}%</small>
-          </div>
-        </div>
-      </article>
-    </div>
-
-    <article class="ui-card">
-      <div class="ui-card__header">
-        <div>
-          <h2 class="ui-card__title">Recent imports</h2>
-          <p class="ui-card__subtitle">Latest ingestion jobs surfaced from the backend</p>
-        </div>
-        <a class="ui-button ui-button--sm" routerLink="/import">Open imports</a>
-      </div>
-      <div class="ui-card__body">
-        @if (importJobs.length > 0) {
-          <div class="ui-table-wrap dashboard-imports">
+        @if (importJobs.length) {
+          <div class="dashboard__imports">
             <table class="ui-table">
               <thead>
                 <tr>
-                  <th>Job</th>
-                  <th>Source</th>
-                  <th>Status</th>
-                  <th>Imported</th>
-                  <th>Duplicates</th>
-                  <th>Created</th>
+                  <th scope="col">Source</th>
+                  <th scope="col">Status</th>
+                  <th scope="col" class="is-number">New</th>
+                  <th scope="col" class="is-number">Duplicates</th>
+                  <th scope="col">Started</th>
                 </tr>
               </thead>
               <tbody>
-                <tr *ngFor="let job of importJobs; trackBy: trackImportJob">
-                  <td class="ui-table__primary">#{{ job.id }}</td>
-                  <td>{{ job.sourceType }}</td>
-                  <td>
-                    <span class="ui-badge" [ngClass]="getImportJobBadgeClass(job.status)">
-                      {{ job.status }}
-                    </span>
-                  </td>
-                  <td>{{ job.importedEmails | number }}</td>
-                  <td>{{ job.duplicateEmails | number }}</td>
-                  <td class="ui-table__muted">{{ job.createdAt | date:'short' }}</td>
-                </tr>
+                @for (job of importJobs; track job.id) {
+                  <tr>
+                    <td>
+                      <span class="ui-table__primary">{{ job.sourceType.replaceAll('_', ' ') }}</span>
+                      <span class="ui-table__muted">#{{ job.id }}</span>
+                    </td>
+                    <td><span class="ui-badge" [ngClass]="getImportJobBadgeClass(job.status)">{{ job.status }}</span></td>
+                    <td class="is-number">{{ job.importedEmails | number }}</td>
+                    <td class="is-number ui-table__muted">{{ job.duplicateEmails | number }}</td>
+                    <td class="ui-table__muted">{{ job.createdAt | date:'d MMM, HH:mm' }}</td>
+                  </tr>
+                }
               </tbody>
             </table>
           </div>
         } @else {
-          <div class="ui-empty">No import jobs yet.</div>
+          <p class="ui-empty">{{ importsLoaded ? 'No imports yet.' : 'Imports could not be loaded.' }}</p>
         }
-      </div>
-    </article>
+      </section>
+
+      <section class="ui-card" aria-labelledby="background-title">
+        <div class="ui-card__header">
+          <h2 id="background-title" class="ui-card__title">Background work</h2>
+        </div>
+        <dl class="background">
+          <div>
+            <dt>Verification</dt>
+            <dd>
+              @if (queue) {
+                <strong>{{ isQueueBusy() ? 'Running' : 'Idle' }}</strong>
+                <span>{{ queue.active | number }} active, {{ queue.waiting | number }} waiting, {{ queue.failed | number }} failed</span>
+              } @else {
+                <strong>Unavailable</strong>
+              }
+            </dd>
+          </div>
+          <div>
+            <dt>Gmail</dt>
+            <dd>
+              @if (gmailStatus) {
+                <strong>{{ isGmailReady() ? 'Connected' : 'Not connected' }}</strong>
+              } @else {
+                <strong>Unavailable</strong>
+              }
+              @if (gmailScanStats; as scan) {
+                <span>{{ getGmailScanCoverage() }} of addresses scanned, {{ scan.recentScans.last24h | number }} in the last 24 hours</span>
+              }
+            </dd>
+          </div>
+          @if (gmailScanStats; as scan) {
+            <div>
+              <dt>Found in Gmail</dt>
+              <dd>
+                <span>
+                  {{ scan.byCategory.unsubscribe | number }} unsubscribes, {{ scan.byCategory.bounce | number }} bounces,
+                  {{ scan.byCategory.abuse | number }} abuse reports, {{ scan.byCategory.order | number }} orders
+                </span>
+              </dd>
+            </div>
+          }
+        </dl>
+      </section>
+    </div>
   }
 </section>
 

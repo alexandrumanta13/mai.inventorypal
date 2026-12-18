@@ -42,7 +42,7 @@ async function main() {
       "SELECT id FROM marketing_templates WHERE status = 'active' AND currentVersion > 0 ORDER BY id LIMIT 1",
     );
     const [[audience]] = await connection.query(
-      "SELECT e.email_domain AS domain, COUNT(*) AS count FROM emails e INNER JOIN marketing_consent_states consent ON consent.emailId = e.id WHERE e.sendEligibility = 'safe_to_send' AND consent.state IN ('consented', 'existing_customer_basis') AND e.email_domain IS NOT NULL GROUP BY e.email_domain ORDER BY count DESC LIMIT 1",
+      "SELECT email_domain AS domain, COUNT(*) AS count FROM emails WHERE sendEligibility = 'safe_to_send' AND email_domain IS NOT NULL GROUP BY email_domain ORDER BY count DESC LIMIT 1",
     );
     assert(user, 'No active local user found.');
     assert(template, 'No active published template found.');

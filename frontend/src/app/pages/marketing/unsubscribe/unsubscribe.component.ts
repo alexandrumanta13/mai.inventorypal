@@ -1,4 +1,5 @@
 import { CommonModule } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, OnInit } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { MarketingEventsService, UnsubscribePreview } from '../../../services/marketing-events.service';
@@ -16,7 +17,8 @@ export class UnsubscribeComponent implements OnInit {
   loading = true;
   submitting = false;
   completed = false;
-  errorMessage = '';
+  unavailable = false;
+  confirmFailed = false;
 
   constructor(
     private readonly route: ActivatedRoute,
@@ -31,8 +33,8 @@ export class UnsubscribeComponent implements OnInit {
         this.completed = preview.alreadyUnsubscribed;
         this.loading = false;
       },
-      error: (error) => {
-        this.errorMessage = error?.error?.message || 'This unsubscribe link is not available.';
+      error: () => {
+        this.unavailable = true;
         this.loading = false;
       },
     });
@@ -41,14 +43,16 @@ export class UnsubscribeComponent implements OnInit {
   confirm(): void {
     if (this.submitting || this.completed) return;
     this.submitting = true;
-    this.errorMessage = '';
+    this.confirmFailed = false;
     this.eventsService.unsubscribe(this.token).subscribe({
       next: () => {
         this.completed = true;
         this.submitting = false;
       },
-      error: (error) => {
-        this.errorMessage = error?.error?.message || 'Unsubscribe could not be completed.';
+      error: (error: HttpErrorResponse) => {
+        // 404 and 410 mean the link itself is dead; anything else is worth a retry.
+        this.unavailable = [404, 410].includes(error.status);
+        this.confirmFailed = !this.unavailable;
         this.submitting = false;
       },
     });

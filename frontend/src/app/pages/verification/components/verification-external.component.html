@@ -22,11 +22,11 @@
   </div>
 
   <div class="ui-card__body">
-    <div class="ui-tabs" role="tablist" aria-label="ZeroBounce workspace">
-      <button type="button" role="tab" [class.is-active]="externalPane === 'queue'" (click)="setExternalPane('queue')">
+    <div class="ui-tabs" role="group" aria-label="ZeroBounce workspace">
+      <button type="button" [class.is-active]="externalPane === 'queue'" [attr.aria-pressed]="externalPane === 'queue'" (click)="setExternalPane('queue')">
         Validation queue
       </button>
-      <button type="button" role="tab" [class.is-active]="externalPane === 'history'" (click)="setExternalPane('history')">
+      <button type="button" [class.is-active]="externalPane === 'history'" [attr.aria-pressed]="externalPane === 'history'" (click)="setExternalPane('history')">
         Batch history
       </button>
     </div>

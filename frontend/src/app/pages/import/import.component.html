@@ -319,10 +319,10 @@
           </div>
         }
 
-        <div class="ui-tabs" role="tablist" aria-label="Recovery queues">
+        <div class="ui-tabs" role="group" aria-label="Recovery queues">
           <button
             type="button"
-            [class.is-active]="recoverableQueue === 'review'"
+            [class.is-active]="recoverableQueue === 'review'" [attr.aria-pressed]="recoverableQueue === 'review'"
             (click)="setRecoverableQueue('review')"
           >
             Review
@@ -330,7 +330,7 @@
           </button>
           <button
             type="button"
-            [class.is-active]="recoverableQueue === 'auto'"
+            [class.is-active]="recoverableQueue === 'auto'" [attr.aria-pressed]="recoverableQueue === 'auto'"
             (click)="setRecoverableQueue('auto')"
           >
             Auto
@@ -338,7 +338,7 @@
           </button>
           <button
             type="button"
-            [class.is-active]="recoverableQueue === 'validation'"
+            [class.is-active]="recoverableQueue === 'validation'" [attr.aria-pressed]="recoverableQueue === 'validation'"
             (click)="setRecoverableQueue('validation')"
           >
             Needs validation
@@ -346,7 +346,7 @@
           </button>
           <button
             type="button"
-            [class.is-active]="recoverableQueue === 'ignored'"
+            [class.is-active]="recoverableQueue === 'ignored'" [attr.aria-pressed]="recoverableQueue === 'ignored'"
             (click)="setRecoverableQueue('ignored')"
           >
             Manual ignored
@@ -354,7 +354,7 @@
           </button>
           <button
             type="button"
-            [class.is-active]="recoverableQueue === 'all'"
+            [class.is-active]="recoverableQueue === 'all'" [attr.aria-pressed]="recoverableQueue === 'all'"
             (click)="setRecoverableQueue('all')"
           >
             All

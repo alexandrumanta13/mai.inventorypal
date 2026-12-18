@@ -23,13 +23,13 @@
 
     <div class="verification-bounce__toolbar">
       <div class="verification-segmented" role="group" aria-label="Bounce status">
-        <button type="button" [class.is-active]="status === 'pending'" (click)="setStatus('pending')">
+        <button type="button" [class.is-active]="status === 'pending'" [attr.aria-pressed]="status === 'pending'" (click)="setStatus('pending')">
           Pending {{ statusCount('pending') | number }}
         </button>
-        <button type="button" [class.is-active]="status === 'approved'" (click)="setStatus('approved')">
+        <button type="button" [class.is-active]="status === 'approved'" [attr.aria-pressed]="status === 'approved'" (click)="setStatus('approved')">
           Accepted {{ statusCount('approved') | number }}
         </button>
-        <button type="button" [class.is-active]="status === 'ignored'" (click)="setStatus('ignored')">
+        <button type="button" [class.is-active]="status === 'ignored'" [attr.aria-pressed]="status === 'ignored'" (click)="setStatus('ignored')">
           Do not send {{ statusCount('ignored') | number }}
         </button>
       </div>

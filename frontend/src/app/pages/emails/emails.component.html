@@ -28,20 +28,20 @@
     <div class="ui-notice" role="status">{{ actionMessage }}</div>
   }
 
-  <div class="ui-tabs" role="tablist" aria-label="Email workspace">
-    <button type="button" [class.is-active]="activeTab === 'list'" (click)="setActiveTab('list')">
+  <div class="ui-tabs" role="group" aria-label="Email workspace">
+    <button type="button" [class.is-active]="activeTab === 'list'" [attr.aria-pressed]="activeTab === 'list'" (click)="setActiveTab('list')">
       List
     </button>
-    <button type="button" [class.is-active]="activeTab === 'analytics'" (click)="setActiveTab('analytics')">
+    <button type="button" [class.is-active]="activeTab === 'analytics'" [attr.aria-pressed]="activeTab === 'analytics'" (click)="setActiveTab('analytics')">
       Analytics
     </button>
-    <button type="button" [class.is-active]="activeTab === 'risk'" (click)="setActiveTab('risk')">
+    <button type="button" [class.is-active]="activeTab === 'risk'" [attr.aria-pressed]="activeTab === 'risk'" (click)="setActiveTab('risk')">
       Risk review
     </button>
-    <button type="button" [class.is-active]="activeTab === 'typos'" (click)="setActiveTab('typos')">
+    <button type="button" [class.is-active]="activeTab === 'typos'" [attr.aria-pressed]="activeTab === 'typos'" (click)="setActiveTab('typos')">
       Typo recovery
     </button>
-    <button type="button" [class.is-active]="activeTab === 'validation'" (click)="setActiveTab('validation')">
+    <button type="button" [class.is-active]="activeTab === 'validation'" [attr.aria-pressed]="activeTab === 'validation'" (click)="setActiveTab('validation')">
       Validation
     </button>
   </div>
@@ -157,7 +157,6 @@
               <th>Score</th>
               <th>Checks</th>
               <th>Customer</th>
-              <th>Domain</th>
               <th>Created</th>
               <th></th>
             </tr>
@@ -192,9 +191,9 @@
               <td class="emails-page__score">{{ email.qualityScore || 0 }}</td>
               <td>
                 <div class="emails-page__checks" aria-label="Verification checks">
-                  <span class="ui-check" [ngClass]="email.hasValidSyntax ? 'ui-check--yes' : 'ui-check--no'">S</span>
-                  <span class="ui-check" [ngClass]="email.hasValidDns ? 'ui-check--yes' : 'ui-check--no'">D</span>
-                  <span class="ui-check" [ngClass]="email.hasValidSmtp ? 'ui-check--yes' : 'ui-check--muted'">M</span>
+                  <span class="ui-check" [ngClass]="email.hasValidSyntax ? 'ui-check--yes' : 'ui-check--no'" [title]="email.hasValidSyntax ? 'Syntax valid' : 'Syntax invalid'">S</span>
+                  <span class="ui-check" [ngClass]="email.hasValidDns ? 'ui-check--yes' : 'ui-check--no'" [title]="email.hasValidDns ? 'Domain accepts mail' : 'Domain check failed'">D</span>
+                  <span class="ui-check" [ngClass]="email.hasValidSmtp ? 'ui-check--yes' : 'ui-check--muted'" [title]="email.hasValidSmtp ? 'Mailbox confirmed' : 'Mailbox not confirmed'">M</span>
                 </div>
               </td>
               <td>
@@ -204,8 +203,7 @@
                   <span class="ui-table__muted">Unlinked</span>
                 }
               </td>
-              <td class="ui-table__muted">{{ email.emailDomain || '-' }}</td>
-              <td class="ui-table__muted">{{ email.createdAt | date:'short' }}</td>
+              <td class="ui-table__muted">{{ email.createdAt | date:'d MMM yyyy' }}</td>
               <td>
                 <div class="ui-table__actions">
                   <button class="ui-button ui-button--sm ui-button--warning" type="button" (click)="markAsRisky(email.id)">
@@ -289,9 +287,9 @@
         </div>
       </div>
       <div class="ui-card__body ui-stats">
-        <div class="emails-page__provider" *ngFor="let provider of emailProviders">
-          <strong>{{ provider.provider }}</strong>
-          <span>{{ provider.count | number }}</span>
+        <div *ngFor="let provider of emailProviders">
+          <span>{{ provider.provider }}</span>
+          <strong>{{ provider.count | number }}</strong>
           <small>{{ provider.percentage.toFixed(1) }}%</small>
         </div>
       </div>
@@ -407,21 +405,11 @@
       </article>
     </div>
 
-    <div class="emails-page__quality-flow">
-      <div class="emails-page__flow-step">
-        <span>1</span>
-        <strong>Typo scanner</strong>
-      </div>
-      <div class="emails-page__flow-step">
-        <span>2</span>
-        <strong>Typo resolver</strong>
-      </div>
-    </div>
 
     <article class="ui-card">
       <div class="ui-card__header">
         <div>
-          <h2 class="ui-card__title">1. Full typo scan</h2>
+          <h2 class="ui-card__title">Full typo scan</h2>
           <p class="ui-card__subtitle">Scan emails and customers once, skip rows already checked, send typo matches to the resolver</p>
         </div>
         <span class="ui-badge" [ngClass]="isTypoFullScanRunning() ? 'ui-badge--pending' : 'ui-badge--valid'">
@@ -482,7 +470,7 @@
     <article class="ui-card">
       <div class="ui-card__header">
         <div>
-          <h2 class="ui-card__title">2. Typo resolver</h2>
+          <h2 class="ui-card__title">Typo resolver</h2>
           <p class="ui-card__subtitle">Accept recoverable suggestions or ignore test addresses</p>
         </div>
       </div>
@@ -691,48 +679,11 @@
   }
 
   @if (activeTab === 'validation') {
-    <div class="emails-page__quality-flow">
-      <div class="emails-page__flow-step">
-        <span>1</span>
-        <strong>Internal validation</strong>
-      </div>
-      <div class="emails-page__flow-step">
-        <span>2</span>
-        <strong>Campaign export</strong>
-      </div>
-      <div class="emails-page__flow-step">
-        <span>3</span>
-        <strong>NeverBounce batches</strong>
-      </div>
-      <div class="emails-page__flow-step">
-        <span>4</span>
-        <strong>Import results</strong>
-      </div>
-    </div>
 
     <article class="ui-card">
       <div class="ui-card__header">
         <div>
-          <h2 class="ui-card__title">1. Validation overview</h2>
-          <p class="ui-card__subtitle">Internal checks first; NeverBounce import completes external status</p>
-        </div>
-      </div>
-      <div class="ui-card__body emails-page__validation-state">
-        <div>
-          <span>Sources</span>
-          <strong>Resolved typo fixes and domain batches</strong>
-        </div>
-        <div>
-          <span>Next implementation</span>
-          <strong>NeverBounce result import</strong>
-        </div>
-      </div>
-    </article>
-
-    <article class="ui-card">
-      <div class="ui-card__header">
-        <div>
-          <h2 class="ui-card__title">2. Campaign export gate</h2>
+          <h2 class="ui-card__title">Campaign export</h2>
           <p class="ui-card__subtitle">Default export includes only safe-to-send emails</p>
         </div>
       </div>
@@ -826,7 +777,7 @@
     <article class="ui-card">
       <div class="ui-card__header">
         <div>
-          <h2 class="ui-card__title">3. NeverBounce batch builder</h2>
+          <h2 class="ui-card__title">NeverBounce export</h2>
           <p class="ui-card__subtitle">Export recovery-first lists, accepted typo fixes or 1000-email commercial domain batches</p>
         </div>
       </div>
@@ -928,25 +879,6 @@
           </div>
         </div>
       }
-    </article>
-
-    <article class="ui-card">
-      <div class="ui-card__header">
-        <div>
-          <h2 class="ui-card__title">4. NeverBounce result import</h2>
-          <p class="ui-card__subtitle">Map scanned results back to email status</p>
-        </div>
-      </div>
-      <div class="ui-card__body emails-page__validation-state">
-        <div>
-          <span>Status mapping</span>
-          <strong>valid / invalid / catchall / unknown</strong>
-        </div>
-        <div>
-          <span>Send flow</span>
-          <strong>Only validated commercial batches</strong>
-        </div>
-      </div>
     </article>
   }
 </section>

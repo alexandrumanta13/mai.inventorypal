@@ -34,10 +34,10 @@ npm run deploy:prod
 npm run deploy:frontend
 ```
 
-## Gate-uri Obligatorii pentru Campanii
+## Eligibilitate Campanii & Consimțământ
 
-1. **Eligibilitate tehnică:** `emails.sendEligibility = 'safe_to_send'` (validare internă 4 straturi / ZeroBounce, fără hard bounce / unsubscribe / abuse din Elastic Email sau Gmail).
-2. **Permisiune juridică (GDPR / Legea 506/2004):** `marketing_consent_states.state IN ('consented', 'existing_customer_basis')` verificată atât la `snapshot`, cât și la `dry-run` / livrare.
+1. **Eligibilitate implicită (fără blocaj pe clienți noi):** `emails.sendEligibility = 'safe_to_send'` (validare internă 4 straturi / ZeroBounce, fără hard bounce / unsubscribe / abuse din Elastic Email sau Gmail). `MARKETING_CAMPAIGN_REQUIRE_CONSENT=false` implicit.
+2. **Colectare consimțământ din magazine (`INVENTORYPAL_CONSENT_IMPORT_ENABLED=true`):** bifele reale de la checkout sunt salvate în ledger-ul append-only (`consented` cu dovada GDPR completă), fără a bloca clienții care comandă fără bifă.
 
 ## Licență
 

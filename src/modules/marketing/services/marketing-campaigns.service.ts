@@ -183,7 +183,12 @@ export class MarketingCampaignsService {
     return { rows, total, page: safePage, limit: safeLimit };
   }
 
+  private isConsentGateRequired(): boolean {
+    return process.env.MARKETING_CAMPAIGN_REQUIRE_CONSENT === 'true';
+  }
+
   async dryRun(id: number) {
+    const requireConsentGate = this.isConsentGateRequired();
     return this.dataSource.transaction(async (manager) => {
       const campaignRepository = manager.getRepository(MarketingCampaign);
       const campaign = await campaignRepository.findOne({
@@ -195,24 +200,46 @@ export class MarketingCampaignsService {
         throw new ConflictException('Create an audience snapshot before dry-run.');
       }
 
-      await manager.query(`
-        UPDATE marketing_campaign_recipients recipient
-        LEFT JOIN emails email ON email.id = recipient.emailId
-        LEFT JOIN marketing_consent_states consent ON consent.emailId = recipient.emailId
-        SET recipient.status = 'suppressed',
-            recipient.currentSuppressionReason = CASE
-              WHEN email.id IS NULL THEN 'email_removed_after_snapshot'
-              WHEN email.sendEligibility <> 'safe_to_send' THEN COALESCE(email.doNotSendReason, CONCAT('eligibility_', email.sendEligibility))
-              ELSE CONCAT('permission_', COALESCE(consent.state, 'unknown'))
-            END
-        WHERE recipient.campaignId = ?
-          AND recipient.status IN ('eligible', 'simulated')
-          AND (
-            email.id IS NULL
-            OR email.sendEligibility <> 'safe_to_send'
-            OR COALESCE(consent.state, 'unknown') NOT IN ('consented', 'existing_customer_basis')
-          )
-      `, [campaign.id]);
+      if (requireConsentGate) {
+        await manager.query(`
+          UPDATE marketing_campaign_recipients recipient
+          LEFT JOIN emails email ON email.id = recipient.emailId
+          LEFT JOIN marketing_consent_states consent ON consent.emailId = recipient.emailId
+          SET recipient.status = 'suppressed',
+              recipient.currentSuppressionReason = CASE
+                WHEN email.id IS NULL THEN 'email_removed_after_snapshot'
+                WHEN email.sendEligibility <> 'safe_to_send' THEN COALESCE(email.doNotSendReason, CONCAT('eligibility_', email.sendEligibility))
+                ELSE CONCAT('permission_', COALESCE(consent.state, 'unknown'))
+              END
+          WHERE recipient.campaignId = ?
+            AND recipient.status IN ('eligible', 'simulated')
+            AND (
+              email.id IS NULL
+              OR email.sendEligibility <> 'safe_to_send'
+              OR COALESCE(consent.state, 'unknown') NOT IN ('consented', 'existing_customer_basis')
+            )
+        `, [campaign.id]);
+      } else {
+        await manager.query(`
+          UPDATE marketing_campaign_recipients recipient
+          LEFT JOIN emails email ON email.id = recipient.emailId
+          SET recipient.status = 'suppressed',
+              recipient.currentSuppressionReason = CASE
+                WHEN email.id IS NULL THEN 'email_removed_after_snapshot'
+                ELSE COALESCE(email.doNotSendReason, CONCAT('eligibility_', email.sendEligibility))
+              END
+          WHERE recipient.campaignId = ?
+            AND recipient.status IN ('eligible', 'simulated')
+            AND (email.id IS NULL OR email.sendEligibility <> 'safe_to_send')
+        `, [campaign.id]);
+      }
+
+      const consentJoin = requireConsentGate
+        ? 'INNER JOIN marketing_consent_states consent ON consent.emailId = recipient.emailId'
+        : '';
+      const consentCondition = requireConsentGate
+        ? "AND consent.state IN ('consented', 'existing_customer_basis')"
+        : '';
 
       const insertResult = await manager.query(`
         INSERT IGNORE INTO marketing_delivery_attempts (
@@ -224,22 +251,22 @@ export class MarketingCampaignsService {
           JSON_OBJECT('delivered', false, 'templateChecksum', ?), UTC_TIMESTAMP()
         FROM marketing_campaign_recipients recipient
         INNER JOIN emails email ON email.id = recipient.emailId
-        INNER JOIN marketing_consent_states consent ON consent.emailId = recipient.emailId
+        ${consentJoin}
         WHERE recipient.campaignId = ?
           AND recipient.status = 'eligible'
           AND email.sendEligibility = 'safe_to_send'
-          AND consent.state IN ('consented', 'existing_customer_basis')
+          ${consentCondition}
       `, [campaign.templateVersionId, campaign.templateChecksum, campaign.id]);
 
       await manager.query(`
         UPDATE marketing_campaign_recipients recipient
         INNER JOIN emails email ON email.id = recipient.emailId
-        INNER JOIN marketing_consent_states consent ON consent.emailId = recipient.emailId
+        ${consentJoin}
         SET recipient.status = 'simulated', recipient.currentSuppressionReason = NULL
         WHERE recipient.campaignId = ?
           AND recipient.status = 'eligible'
           AND email.sendEligibility = 'safe_to_send'
-          AND consent.state IN ('consented', 'existing_customer_basis')
+          ${consentCondition}
       `, [campaign.id]);
 
       const statusRows = await manager.query(`
@@ -278,9 +305,11 @@ export class MarketingCampaignsService {
   ): { clause: string; parameters: unknown[] } {
     const conditions: string[] = [];
     const parameters: unknown[] = [];
+    const requireConsentGate = this.isConsentGateRequired();
     if (eligibleOnly) {
       if (
-        filter.marketingPermission
+        requireConsentGate
+        && filter.marketingPermission
         && !ELIGIBLE_MARKETING_PERMISSIONS.includes(filter.marketingPermission)
       ) {
         throw new BadRequestException(
@@ -288,7 +317,9 @@ export class MarketingCampaignsService {
         );
       }
       conditions.push("e.sendEligibility = 'safe_to_send'");
-      conditions.push("consent.state IN ('consented', 'existing_customer_basis')");
+      if (requireConsentGate) {
+        conditions.push("consent.state IN ('consented', 'existing_customer_basis')");
+      }
     }
     if (filter.emailDomain?.trim()) {
       conditions.push('e.email_domain = ?');
@@ -354,7 +385,8 @@ export class MarketingCampaignsService {
       do_not_send: 0,
     };
     const byPermission: Record<string, number> = {};
-    let eligible = 0;
+    const requireConsentGate = this.isConsentGateRequired();
+    let consentedEligible = 0;
     for (const row of rows) {
       const count = Number(row.count);
       if (row.eligibility in byEligibility) byEligibility[row.eligibility] += count;
@@ -363,9 +395,10 @@ export class MarketingCampaignsService {
         row.eligibility === 'safe_to_send'
         && ELIGIBLE_MARKETING_PERMISSIONS.includes(row.permission as MarketingConsentState)
       ) {
-        eligible += count;
+        consentedEligible += count;
       }
     }
+    const eligible = requireConsentGate ? consentedEligible : byEligibility.safe_to_send;
     const total = Object.values(byEligibility).reduce((sum, count) => sum + count, 0);
     const limit = filter.limit || 1000;
     return {

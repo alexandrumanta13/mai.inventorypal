@@ -2,6 +2,7 @@ import { Component, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
+import { ActivatedRoute } from '@angular/router';
 import { Subject } from 'rxjs';
 import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
 
@@ -281,7 +282,7 @@ export class EmailsComponent implements OnInit, OnDestroy {
   private typoSearchSubject = new Subject<string>();
   private typoFullScanPollTimer: any = null;
 
-  constructor(private http: HttpClient) {
+  constructor(private http: HttpClient, private route: ActivatedRoute) {
     // Setup live search with 300ms debounce
     this.searchSubject.pipe(
       debounceTime(300),
@@ -303,6 +304,12 @@ export class EmailsComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit() {
+    const query = this.route.snapshot.queryParamMap;
+    this.sendEligibilityFilter = query.get('eligibility') ?? '';
+    this.doNotSendReasonFilter = query.get('reason') ?? '';
+    if (this.doNotSendReasonFilter && !this.doNotSendReasonOptions.includes(this.doNotSendReasonFilter)) {
+      this.doNotSendReasonOptions.push(this.doNotSendReasonFilter);
+    }
     this.loadEmails();
     this.loadEmailDomains();
     this.loadAnalytics();
@@ -416,16 +423,16 @@ export class EmailsComponent implements OnInit, OnDestroy {
 
   getEligibilityLabel(eligibility?: string): string {
     const labels: Record<string, string> = {
-      safe_to_send: 'Safe',
+      safe_to_send: 'Safe to send',
       pending: 'Pending',
       review: 'Review',
-      do_not_send: 'Blocked',
+      do_not_send: 'Do not send',
     };
     return labels[eligibility || 'pending'] || eligibility || 'Pending';
   }
 
   getReasonLabel(reason?: string): string {
-    return reason ? reason.replace(/_/g, ' ') : '';
+    return reason ? (reason.charAt(0).toUpperCase() + reason.slice(1)).replace(/_/g, ' ') : '';
   }
 
   setActiveTab(tab: 'list' | 'analytics' | 'risk' | 'typos' | 'validation') {

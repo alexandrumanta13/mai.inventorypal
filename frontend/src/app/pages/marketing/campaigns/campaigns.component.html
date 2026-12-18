@@ -1,4 +1,4 @@
-<section class="campaigns">
+<section class="ui-page campaigns">
   <header class="ui-hero">
     <div>
       <h1 class="ui-title">Campaigns</h1>
@@ -121,11 +121,11 @@
               <input class="ui-input" type="text" [(ngModel)]="filter.acquisitionSource" placeholder="supplikit" [disabled]="snapshotLocked()" />
             </label>
             <label>
-              <span>Marketing permission</span>
+              <span>Marketing permission (optional)</span>
               <select class="ui-select" [(ngModel)]="filter.marketingPermission" [disabled]="snapshotLocked()">
-                <option value="">All eligible bases</option>
-                <option value="consented">Consented only</option>
-                <option value="existing_customer_basis">Existing customer basis only</option>
+                <option value="">All valid recipients</option>
+                <option value="consented">Consented (checked)</option>
+                <option value="existing_customer_basis">Existing customer basis</option>
               </select>
             </label>
             <label>

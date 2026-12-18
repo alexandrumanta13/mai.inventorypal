@@ -130,7 +130,10 @@ export class VerificationComponent implements OnInit {
       overview: this.http.get<any>('/api/verification/intake-overview', {
         params: { includeDomains: 'false' },
       }).pipe(
-        catchError(() => of({ overview: this.createEmptyOverview() })),
+        catchError(() => {
+          this.errorMessage = 'Validation totals could not be loaded. Zeros below are not real values. Refresh to try again.';
+          return of({ overview: this.createEmptyOverview() });
+        }),
       ),
       queue: this.http.get<any>('/api/verification/queue-stats').pipe(
         catchError(() => of({ queue: this.queue })),

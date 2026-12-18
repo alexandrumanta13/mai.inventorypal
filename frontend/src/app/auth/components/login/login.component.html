@@ -1,30 +1,20 @@
 <main class="ui-login">
-  <section class="ui-login__story" aria-label="InventoryPal Email">
-    <div class="ui-login__brand">
-      <span class="ui-login__mark">IP</span>
-      <span>InventoryPal Email Ops</span>
+  <div class="ui-login__panel">
+    <div class="ui-brand">
+      <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
+        <rect width="26" height="26" rx="7" fill="currentColor"></rect>
+        <path d="M6.5 17.5v-9l6.5 5.2 6.5-5.2v9" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+      </svg>
+      MailPal
     </div>
 
-    <div>
-      <h1 class="ui-login__headline">Clean lists. Clear signals. Confident sends.</h1>
-      <p class="ui-login__note">
-        Operational console for imported contacts, verification queues, Gmail scans and deliverability review.
-      </p>
-    </div>
-
-    <div class="ui-kicker">Protected workspace</div>
-  </section>
-
-  <section class="ui-login__panel">
     <div class="ui-login-card">
-      <div>
-        <h2 class="ui-login-card__title">Sign in</h2>
-        <p class="ui-login-card__subtitle">Use your administrator account to continue.</p>
-      </div>
+      <h1 class="ui-title">Sign in</h1>
+      <p class="ui-subtitle">Use your administrator account.</p>
 
       <form class="ui-form" [formGroup]="loginForm" (ngSubmit)="onSubmit()">
         @if (error) {
-          <div class="ui-form__error" role="alert">
+          <div class="ui-notice ui-notice--error" role="alert">
             {{ error }}
           </div>
         }
@@ -37,7 +27,6 @@
             formControlName="email"
             class="ui-input"
             [class.ui-input--invalid]="f['email'].invalid && f['email'].touched"
-            placeholder="Email address"
             autocomplete="username"
           />
           @if (f['email'].invalid && f['email'].touched) {
@@ -60,7 +49,6 @@
             formControlName="password"
             class="ui-input"
             [class.ui-input--invalid]="f['password'].invalid && f['password'].touched"
-            placeholder="Password"
             autocomplete="current-password"
           />
           @if (f['password'].invalid && f['password'].touched) {
@@ -86,5 +74,5 @@
         </button>
       </form>
     </div>
-  </section>
+  </div>
 </main>

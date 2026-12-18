@@ -51,19 +51,19 @@
     </div>
 
     <nav class="ui-tabs" aria-label="Validation workflow">
-      <button type="button" [class.is-active]="activeView === 'gate'" (click)="setActiveView('gate')">
+      <button type="button" [class.is-active]="activeView === 'gate'" [attr.aria-pressed]="activeView === 'gate'" (click)="setActiveView('gate')">
         <span>Overview</span>
         <strong>{{ getGateWorkflowLabel() }}</strong>
       </button>
-      <button type="button" [class.is-active]="activeView === 'recovery'" (click)="setActiveView('recovery')">
+      <button type="button" [class.is-active]="activeView === 'recovery'" [attr.aria-pressed]="activeView === 'recovery'" (click)="setActiveView('recovery')">
         <span>Recoveries</span>
         <strong>{{ recoveryPendingCount | number }}</strong>
       </button>
-      <button type="button" [class.is-active]="activeView === 'external'" (click)="setActiveView('external')">
+      <button type="button" [class.is-active]="activeView === 'external'" [attr.aria-pressed]="activeView === 'external'" (click)="setActiveView('external')">
         <span>ZeroBounce</span>
         <strong>{{ externalCredits === null ? '-' : (externalCredits | number) }}</strong>
       </button>
-      <button type="button" [class.is-active]="activeView === 'audit'" (click)="setActiveView('audit')">
+      <button type="button" [class.is-active]="activeView === 'audit'" [attr.aria-pressed]="activeView === 'audit'" (click)="setActiveView('audit')">
         <span>Suppression</span>
         <strong>{{ overview.totals.doNotSend | number }}</strong>
       </button>

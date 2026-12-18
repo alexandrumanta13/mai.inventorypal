@@ -42,7 +42,7 @@
   margin-left: 0.5rem;
   color: var(--color-muted);
   font-size: 1.15rem;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .verification-batch-audit__item[open] > summary::after {
@@ -71,13 +71,13 @@
   margin-top: 0.2rem;
   color: var(--color-muted);
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .verification-batch-audit__status span {
   color: var(--color-muted);
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .verification-batch-audit__status {
@@ -147,7 +147,7 @@
   background: var(--color-surface-muted);
   color: var(--color-muted);
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .verification-batch-audit__row strong,
@@ -165,7 +165,7 @@
 .verification-batch-audit__row span {
   color: var(--color-muted);
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 @media (max-width: 1200px) {

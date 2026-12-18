@@ -7,10 +7,12 @@ import { AuthGuard } from './auth/guards/auth.guard';
 const routes: Routes = [
   {
     path: 'login',
+    title: 'Sign in · MailPal',
     component: LoginComponent
   },
   {
     path: 'unsubscribe/:token',
+    title: 'Dezabonare',
     loadComponent: () =>
       import('./pages/marketing/unsubscribe/unsubscribe.component').then(
         (module) => module.UnsubscribeComponent,
@@ -24,6 +26,7 @@ const routes: Routes = [
       { path: '', redirectTo: 'dashboard', pathMatch: 'full' },
       {
         path: 'dashboard',
+        title: 'Dashboard · MailPal',
         loadComponent: () =>
           import('./pages/dashboard/dashboard.component').then(
             (module) => module.DashboardComponent,
@@ -31,11 +34,13 @@ const routes: Routes = [
       },
       {
         path: 'emails',
+        title: 'Emails · MailPal',
         loadComponent: () =>
           import('./pages/emails/emails.component').then((module) => module.EmailsComponent),
       },
       {
         path: 'customers',
+        title: 'Customers · MailPal',
         loadComponent: () =>
           import('./pages/customers/customers.component').then(
             (module) => module.CustomersComponent,
@@ -43,11 +48,13 @@ const routes: Routes = [
       },
       {
         path: 'import',
+        title: 'Import · MailPal',
         loadComponent: () =>
           import('./pages/import/import.component').then((module) => module.ImportComponent),
       },
       {
         path: 'verification',
+        title: 'Validation · MailPal',
         loadComponent: () =>
           import('./pages/verification/verification.component').then(
             (module) => module.VerificationComponent,
@@ -55,6 +62,7 @@ const routes: Routes = [
       },
       {
         path: 'marketing/templates',
+        title: 'Templates · MailPal',
         loadComponent: () =>
           import('./pages/marketing/template-library/template-library.component').then(
             (module) => module.TemplateLibraryComponent,
@@ -62,6 +70,7 @@ const routes: Routes = [
       },
       {
         path: 'marketing/campaigns',
+        title: 'Campaigns · MailPal',
         loadComponent: () =>
           import('./pages/marketing/campaigns/campaigns.component').then(
             (module) => module.CampaignsComponent,
@@ -69,6 +78,7 @@ const routes: Routes = [
       },
       {
         path: 'marketing/events',
+        title: 'Delivery events · MailPal',
         loadComponent: () =>
           import('./pages/marketing/events/marketing-events.component').then(
             (module) => module.MarketingEventsComponent,
@@ -76,6 +86,7 @@ const routes: Routes = [
       },
       {
         path: 'marketing/consent',
+        title: 'Consent & recovery · MailPal',
         loadComponent: () =>
           import('./pages/marketing/consent/marketing-consent.component').then(
             (module) => module.MarketingConsentComponent,
@@ -83,6 +94,7 @@ const routes: Routes = [
       },
       {
         path: 'marketing/templates/:id/edit',
+        title: 'Edit template · MailPal',
         loadComponent: () =>
           import('./pages/marketing/template-editor/template-editor.component').then(
             (module) => module.TemplateEditorComponent,

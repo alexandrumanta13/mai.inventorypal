@@ -16,11 +16,11 @@
     <div class="ui-notice ui-notice--error" role="alert">{{ errorMessage }}</div>
   }
 
-  <div class="ui-tabs" role="tablist" aria-label="Customer workspace">
-    <button type="button" [class.is-active]="activeTab === 'list'" (click)="setActiveTab('list')">
+  <div class="ui-tabs" role="group" aria-label="Customer workspace">
+    <button type="button" [class.is-active]="activeTab === 'list'" [attr.aria-pressed]="activeTab === 'list'" (click)="setActiveTab('list')">
       Customer list
     </button>
-    <button type="button" [class.is-active]="activeTab === 'insights'" (click)="setActiveTab('insights')">
+    <button type="button" [class.is-active]="activeTab === 'insights'" [attr.aria-pressed]="activeTab === 'insights'" (click)="setActiveTab('insights')">
       Insights
     </button>
   </div>
@@ -215,8 +215,8 @@
         </div>
         <div class="ui-card__body ui-stats">
           <div *ngFor="let domain of emailDomains" [class.customers-page__domain--typo]="domain.isSuspectedTypo">
-            <strong>{{ domain.domain }}</strong>
-            <span>{{ domain.count | number }}</span>
+            <span>{{ domain.domain }}</span>
+            <strong>{{ domain.count | number }}</strong>
             <small>{{ domain.percentage.toFixed(1) }}%</small>
             @if (domain.isSuspectedTypo) {
               <small class="customers-page__domain-warning">Typo? {{ domain.suggestedDomain }}</small>

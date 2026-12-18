@@ -370,6 +370,7 @@ export class TemplateEditorComponent implements AfterViewInit, OnDestroy {
           resetDevices: true,
           resetStyleManager: true,
           overwriteExport: false,
+          useCustomTheme: false,
         },
       },
     });

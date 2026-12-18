@@ -97,6 +97,7 @@ export function validateEnv(config: Record<string, unknown>): Record<string, unk
   validateBoolean(config, 'DB_SYNCHRONIZE', errors);
   validateBoolean(config, 'ALLOW_PUBLIC_REGISTRATION', errors);
   validateBoolean(config, 'MARKETING_SES_SEND_ENABLED', errors);
+  validateBoolean(config, 'MARKETING_CAMPAIGN_REQUIRE_CONSENT', errors);
   validateBoolean(config, 'INVENTORYPAL_CONSENT_IMPORT_ENABLED', errors);
   validateBoolean(config, 'GMAIL_SCHEDULED_SCANS_ENABLED', errors);
   validateInteger(config, 'INVENTORYPAL_WEBHOOK_IMPORT_DAYS_BACK', errors, { min: 1 });

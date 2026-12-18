@@ -16,14 +16,18 @@ export type MarketingRecipientStatus =
   | 'unsubscribed'
   | 'failed';
 
-export type EligibleMarketingPermission = 'consented' | 'existing_customer_basis';
+export type MarketingPermissionFilter =
+  | 'consented'
+  | 'existing_customer_basis'
+  | 'not_consented'
+  | 'unknown';
 
 export interface MarketingAudienceFilter {
   emailDomain?: string;
   acquisitionSource?: string;
   minQualityScore?: number;
   customerOnly?: boolean;
-  marketingPermission?: EligibleMarketingPermission | '';
+  marketingPermission?: MarketingPermissionFilter | '';
   limit?: number;
 }
 

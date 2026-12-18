@@ -1,13 +1,14 @@
 :host {
   display: block;
-  min-height: calc(100vh - 68px);
+  margin: calc(var(--page-y) * -1) calc(var(--page-x) * -1) -3rem;
+  min-height: 100dvh;
 }
 
 .template-editor {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: calc(100vh - 68px);
+  min-height: 100dvh;
   color: var(--color-text);
   background: var(--color-bg);
 }
@@ -96,7 +97,7 @@
   margin-bottom: 6px;
   color: var(--color-muted);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .template-editor__personalization {
@@ -114,7 +115,7 @@
   margin-bottom: 6px;
   color: var(--color-muted);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .template-editor__tag-select .ui-select {
@@ -123,7 +124,7 @@
 
 .template-editor__target {
   display: flex;
-  height: 42px;
+  height: 36px;
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -148,15 +149,15 @@
 
 .template-editor__check-summary {
   display: flex;
-  min-height: 42px;
+  min-height: 36px;
   flex-direction: column;
   justify-content: center;
   padding-left: 14px;
-  border-left: 3px solid var(--color-success);
+  border-left: 1px solid var(--color-border);
 }
 
-.template-editor__check-summary.has-errors {
-  border-left-color: var(--color-danger);
+.template-editor__check-summary.has-errors strong {
+  color: var(--color-danger);
 }
 
 .template-editor__check-summary strong,
@@ -220,7 +221,6 @@
   inset: 16px;
   display: grid;
   place-items: center;
-  color: var(--color-muted);
 }
 
 .template-editor__message {
@@ -266,7 +266,7 @@
 .template-editor__preview header span {
   color: var(--color-muted);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .template-editor__preview h2 {
@@ -344,19 +344,6 @@
   gap: 12px;
   padding: 20px;
   border-bottom: 1px solid var(--color-border);
-}
-
-.template-editor__test-form label > span {
-  display: block;
-  margin-bottom: 5px;
-  color: var(--color-muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.template-editor__test-form .ui-input {
-  width: 100%;
-  min-width: 0;
 }
 
 .template-editor__test-result {
@@ -448,7 +435,7 @@
 .template-editor__drawer > header span {
   color: var(--color-muted);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .template-editor__drawer h2 {
@@ -464,14 +451,17 @@
   background: var(--color-surface);
 }
 
+.template-editor__test-form label > span,
 .template-editor__asset-form label > span {
   display: block;
   margin-bottom: 5px;
   color: var(--color-muted);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
+.template-editor__meta .ui-input,
+.template-editor__test-form .ui-input,
 .template-editor__asset-form .ui-input {
   width: 100%;
   min-width: 0;

@@ -18,10 +18,10 @@
       <div><span>Elastic events</span><strong>{{ suppression.totals.elasticEvents | number }}</strong><small>Provider evidence stored</small></div>
     </div>
 
-    <div class="ui-tabs" role="tablist" aria-label="Suppression details">
-      <button type="button" [class.is-active]="activePane === 'reasons'" (click)="activePane = 'reasons'">Reasons</button>
-      <button type="button" [class.is-active]="activePane === 'sources'" (click)="activePane = 'sources'">Sources</button>
-      <button type="button" [class.is-active]="activePane === 'signals'" (click)="activePane = 'signals'">Provider signals</button>
+    <div class="ui-tabs" role="group" aria-label="Suppression details">
+      <button type="button" [class.is-active]="activePane === 'reasons'" [attr.aria-pressed]="activePane === 'reasons'" (click)="activePane = 'reasons'">Reasons</button>
+      <button type="button" [class.is-active]="activePane === 'sources'" [attr.aria-pressed]="activePane === 'sources'" (click)="activePane = 'sources'">Sources</button>
+      <button type="button" [class.is-active]="activePane === 'signals'" [attr.aria-pressed]="activePane === 'signals'" (click)="activePane = 'signals'">Provider signals</button>
     </div>
 
     <section class="suppression-section" *ngIf="activePane === 'reasons'">

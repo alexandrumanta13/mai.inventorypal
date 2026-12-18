@@ -1,44 +1,33 @@
 .verification-overview {
   display: grid;
-  grid-template-columns: 1.2fr 1fr 0.9fr;
-  gap: 1rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 1.5rem;
 }
 
-.verification-panel {
-  min-height: 250px;
-}
-
-.verification-panel--primary {
-  background: var(--color-surface);
+.verification-overview > :nth-child(2) {
+  grid-row: span 2;
 }
 
 .verification-actions {
-  display: grid;
-  grid-template-columns: minmax(110px, 150px) auto auto auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: end;
   gap: 0.75rem;
   margin-top: 1rem;
 }
 
 .verification-checkbox {
-  min-height: 44px;
+  min-height: 36px;
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  color: var(--color-text);
-  font-weight: 600;
 }
 
 .verification-checkbox input {
-  width: 18px;
-  height: 18px;
-  accent-color: var(--color-primary);
+  flex: 0 0 auto;
 }
 
 @media (max-width: 1200px) {
   .verification-overview { grid-template-columns: 1fr; }
-}
-
-@media (max-width: 760px) {
-  .verification-actions { grid-template-columns: 1fr; }
 }

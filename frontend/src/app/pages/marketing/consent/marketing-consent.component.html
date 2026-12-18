@@ -1,4 +1,4 @@
-<section class="consent-page">
+<section class="ui-page consent-page">
   <header class="ui-hero">
     <div>
       <h1 class="ui-title">Consent & customer recovery</h1>
@@ -46,11 +46,11 @@
   </section>
 
   <nav class="ui-tabs" aria-label="Consent workspace views">
-    <button type="button" [class.is-active]="activeView === 'consent'" (click)="selectView('consent')">
+    <button type="button" [class.is-active]="activeView === 'consent'" [attr.aria-pressed]="activeView === 'consent'" (click)="selectView('consent')">
       <span>Permission ledger</span>
       <strong>{{ consentSummary.marked | number }}</strong>
     </button>
-    <button type="button" [class.is-active]="activeView === 'recoveries'" (click)="selectView('recoveries')">
+    <button type="button" [class.is-active]="activeView === 'recoveries'" [attr.aria-pressed]="activeView === 'recoveries'" (click)="selectView('recoveries')">
       <span>Recovered customers</span>
       <strong>{{ recoverySummary.total | number }}</strong>
     </button>

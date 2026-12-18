@@ -1,23 +1,40 @@
-<main class="unsubscribe-page">
-  <section class="unsubscribe-panel">
-    <div class="unsubscribe-panel__brand">InventoryPal</div>
+<main class="unsubscribe" lang="ro">
+  <section class="unsubscribe__panel" aria-live="polite" [attr.aria-busy]="loading">
     @if (loading) {
-      <h1>Checking your link</h1>
-      <p>Please wait.</p>
-    } @else if (errorMessage) {
-      <h1>Link unavailable</h1>
-      <p>{{ errorMessage }}</p>
+      <h1>Verificăm linkul</h1>
+      <p>Durează doar o clipă.</p>
+    } @else if (unavailable) {
+      <h1>Linkul nu mai este valabil</h1>
+      <p>
+        A expirat sau a fost înlocuit de unul mai nou. Folosește linkul de dezabonare din cel mai recent email primit de
+        la noi.
+      </p>
     } @else if (completed) {
-      <span class="unsubscribe-panel__status">Completed</span>
-      <h1>You are unsubscribed</h1>
-      <p>{{ preview?.recipient }} will no longer receive marketing campaigns.</p>
+      <svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <circle cx="20" cy="20" r="20" fill="var(--color-success-soft)"></circle>
+        <path d="m13 20.500 5 5 9.500-10.500" stroke="var(--color-success)" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round"></path>
+      </svg>
+      <h1>Te-ai dezabonat</h1>
+      <p>
+        <strong>{{ preview?.recipient }}</strong> nu va mai primi emailuri promoționale. Mesajele despre comenzile tale,
+        cum ar fi confirmarea sau livrarea, vor ajunge în continuare.
+      </p>
+      <p>Poți închide această pagină.</p>
     } @else {
-      <span class="unsubscribe-panel__status">Email preferences</span>
-      <h1>Unsubscribe from marketing</h1>
-      <p>Confirm removal of {{ preview?.recipient }} from future marketing campaigns.</p>
-      <button class="unsubscribe-panel__button" type="button" (click)="confirm()" [disabled]="submitting">
-        {{ submitting ? 'Processing...' : 'Confirm unsubscribe' }}
+      <h1>Vrei să te dezabonezi?</h1>
+      <p>
+        <strong>{{ preview?.recipient }}</strong> nu va mai primi emailuri promoționale. Mesajele despre comenzile tale
+        vor ajunge în continuare.
+      </p>
+      @if (confirmFailed) {
+        <div class="ui-notice ui-notice--error" role="alert">
+          Dezabonarea nu a fost înregistrată. Verifică conexiunea la internet și încearcă din nou.
+        </div>
+      }
+      <button class="ui-button ui-button--primary" type="button" (click)="confirm()" [disabled]="submitting">
+        {{ submitting ? 'Se procesează' : 'Dezabonează-mă' }}
       </button>
+      <p class="unsubscribe__note">Dacă ai ajuns aici din greșeală, închide pagina. Nu se schimbă nimic.</p>
     }
   </section>
 </main>
