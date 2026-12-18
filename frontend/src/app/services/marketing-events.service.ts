@@ -49,6 +49,9 @@ export interface UnsubscribePreview {
   status: 'active' | 'used';
   recipient: string;
   campaignId: number | null;
+  domainId?: number | null;
+  shopDomain?: string | null;
+  shopName?: string | null;
   expiresAt: string;
   alreadyUnsubscribed: boolean;
 }
@@ -57,6 +60,9 @@ export interface UnsubscribeResult {
   unsubscribed: boolean;
   alreadyUnsubscribed: boolean;
   recipient: string;
+  domainId?: number | null;
+  shopDomain?: string | null;
+  shopName?: string | null;
 }
 
 export interface MarketingProviderStatus {

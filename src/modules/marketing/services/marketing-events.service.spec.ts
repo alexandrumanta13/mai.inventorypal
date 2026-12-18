@@ -25,8 +25,8 @@ describe('MarketingEventsService', () => {
     ...overrides,
   });
 
-  const transition = (email: any, input: IngestMarketingEventDto) =>
-    (service as any).buildEmailTransition(email, input);
+  const transition = (email: any, input: IngestMarketingEventDto, shopDomain: string | null = null) =>
+    (service as any).buildEmailTransition(email, input, shopDomain);
 
   beforeEach(() => config.get.mockReset());
 
@@ -89,6 +89,21 @@ describe('MarketingEventsService', () => {
     }, dto({ eventType: MarketingEventType.COMPLAINT }));
     expect(result.update.sendEligibility).toBe(SendEligibility.DO_NOT_SEND);
     expect(result.update.doNotSendReason).toBe('marketing_complaint');
+  });
+
+  it('keeps global email safe_to_send on store-scoped unsubscribe while globally blocking unscoped unsubscribe', () => {
+    const email = {
+      verificationStatus: VerificationStatus.VALID,
+      sendEligibility: SendEligibility.SAFE_TO_SEND,
+      doNotSendReason: null,
+    };
+    const perStore = transition(email, dto({ eventType: MarketingEventType.UNSUBSCRIBE }), 'asternuturi-pucioasa.ro');
+    expect(perStore.update).toBeNull();
+    expect(perStore.suppressionReason).toBe('marketing_unsubscribed:asternuturi-pucioasa.ro');
+
+    const globalUnsub = transition(email, dto({ eventType: MarketingEventType.UNSUBSCRIBE }), null);
+    expect(globalUnsub.update.sendEligibility).toBe(SendEligibility.DO_NOT_SEND);
+    expect(globalUnsub.suppressionReason).toBe('marketing_unsubscribed');
   });
 
   it('uses a configured webhook secret and rejects missing or incorrect values', () => {

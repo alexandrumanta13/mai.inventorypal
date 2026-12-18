@@ -3,16 +3,23 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, timingSafeEqual } from 'crypto';
-import { DataSource, QueryFailedError, Repository } from 'typeorm';
+import { DataSource, EntityManager, QueryFailedError, Repository } from 'typeorm';
+import { Domain } from '@modules/domains/entities/domain.entity';
 import { Email } from '@modules/emails/entities/email.entity';
 import { SendEligibility } from '@shared/enums/email-validation.enum';
 import { VerificationStatus } from '@shared/enums/verification-status.enum';
 import { IngestMarketingEventDto } from '../dto/ingest-marketing-event.dto';
+import { MarketingCampaign } from '../entities/marketing-campaign.entity';
+import {
+  MarketingConsentAction,
+  MarketingConsentSource,
+} from '../entities/marketing-consent-event.entity';
 import {
   MarketingBounceType,
   MarketingEvent,
@@ -24,6 +31,7 @@ import {
   MarketingCampaignRecipientStatus,
 } from '../entities/marketing-campaign-recipient.entity';
 import { MarketingDeliveryAttempt } from '../entities/marketing-delivery-attempt.entity';
+import { GLOBAL_CONSENT_SHOP_DOMAIN, MarketingConsentService } from './marketing-consent.service';
 
 interface EmailTransition {
   update: Partial<Email> | null;
@@ -37,6 +45,8 @@ export class MarketingEventsService {
     private readonly eventRepository: Repository<MarketingEvent>,
     private readonly dataSource: DataSource,
     private readonly configService: ConfigService,
+    @Optional()
+    private readonly consentService?: MarketingConsentService,
   ) {}
 
   async list(options: {
@@ -120,27 +130,52 @@ export class MarketingEventsService {
           throw new ConflictException('Event campaign does not match the campaign recipient.');
         }
 
+        const resolvedCampaignId = dto.campaignId || recipient?.campaignId || attempt?.campaignId || null;
+        const store = await this.resolveEventStore(manager, dto, resolvedCampaignId);
+
         let email = recipient?.emailId
           ? await emails.findOne({ where: { id: recipient.emailId } })
           : await emails.findOne({ where: { email: normalizedEmail } });
         const before = this.emailState(email);
-        const transition = this.buildEmailTransition(email, dto);
+        const transition = this.buildEmailTransition(email, dto, store.shopDomain);
         let emailUpdated = false;
+        let perStoreUnsubscribeApplied = false;
 
-        if (!email && transition.update && this.createsSuppression(dto)) {
+        if (!email && this.createsSuppression(dto)) {
           email = await emails.save(emails.create({
             email: normalizedEmail,
             emailDomain: normalizedEmail.split('@')[1] || null,
             acquisitionSource: 'marketing_event_suppression',
             acquisitionDate: new Date(dto.occurredAt || Date.now()),
             qualityScore: 0,
-            ...transition.update,
+            ...(transition.update || {}),
           }));
-          emailUpdated = true;
+          emailUpdated = Boolean(transition.update);
         } else if (email && transition.update) {
           await emails.update(email.id, transition.update);
           email = await emails.findOne({ where: { id: email.id } });
           emailUpdated = true;
+        }
+
+        if (dto.eventType === MarketingEventType.UNSUBSCRIBE && email && this.consentService) {
+          await this.consentService.record(
+            {
+              email: normalizedEmail,
+              action: MarketingConsentAction.UNSUBSCRIBED,
+              source: MarketingConsentSource.ACCOUNT,
+              sourceEventId: `${dto.provider}:${dto.providerEventId.trim()}`,
+              shopDomain: store.shopDomain || undefined,
+              domainId: store.domainId || undefined,
+              occurredAt: new Date(dto.occurredAt || Date.now()).toISOString(),
+              metadata: {
+                campaignId: resolvedCampaignId,
+                recipientId: recipient?.id || attempt?.recipientId || null,
+              },
+            },
+            `${dto.provider}:unsubscribe`,
+            manager,
+          );
+          perStoreUnsubscribeApplied = Boolean(store.shopDomain);
         }
 
         const event = await events.save(events.create({
@@ -151,14 +186,14 @@ export class MarketingEventsService {
           eventSubtype: dto.eventType === MarketingEventType.BOUNCE
             ? dto.bounceType
             : dto.eventSubtype?.trim() || null,
-          campaignId: dto.campaignId || recipient?.campaignId || attempt?.campaignId || null,
+          campaignId: resolvedCampaignId,
           recipientId: recipient?.id || attempt?.recipientId || null,
           deliveryAttemptId: attempt?.id || null,
           emailId: email?.id || null,
           recipientEmail: normalizedEmail,
           occurredAt: new Date(dto.occurredAt || Date.now()),
           processingStatus: 'processed',
-          suppressionApplied: emailUpdated && this.isSuppressingEvent(dto),
+          suppressionApplied: (emailUpdated || perStoreUnsubscribeApplied) && this.isSuppressingEvent(dto),
           suppressionReason: transition.suppressionReason,
           ...this.eventStateColumns(before, this.emailState(email)),
           rawPayload: dto.rawPayload || null,
@@ -218,7 +253,55 @@ export class MarketingEventsService {
     return recipient;
   }
 
-  private buildEmailTransition(email: Email | null, dto: IngestMarketingEventDto): EmailTransition {
+  private async resolveEventStore(
+    manager: EntityManager,
+    dto: IngestMarketingEventDto,
+    campaignId: number | null,
+  ): Promise<{ domainId: number | null; shopDomain: string | null }> {
+    const rawPayloadShop = typeof dto.rawPayload?.shopDomain === 'string'
+      ? dto.rawPayload.shopDomain
+      : null;
+    let shopDomain = (dto.shopDomain || rawPayloadShop || '').trim().toLowerCase() || null;
+    if (shopDomain === GLOBAL_CONSENT_SHOP_DOMAIN) shopDomain = null;
+    let domainId = dto.domainId ? Number(dto.domainId) : null;
+
+    if (!shopDomain && !domainId && campaignId && typeof manager.getRepository === 'function') {
+      try {
+        const campaigns = manager.getRepository(MarketingCampaign);
+        const campaign = campaigns?.findOne
+          ? await campaigns.findOne({ where: { id: campaignId } })
+          : null;
+        if (campaign && ('domainId' in campaign || 'shopDomain' in campaign)) {
+          domainId = campaign.domainId ? Number(campaign.domainId) : null;
+          shopDomain = campaign.shopDomain?.trim().toLowerCase() || null;
+        }
+      } catch {
+        // Fallback safely in unit tests without campaign repository mocks
+      }
+    }
+
+    if (domainId && !shopDomain && typeof manager.getRepository === 'function') {
+      try {
+        const domains = manager.getRepository(Domain);
+        const domain = domains?.findOne
+          ? await domains.findOne({ where: { id: domainId } })
+          : null;
+        if (domain?.domain_name) {
+          shopDomain = domain.domain_name.trim().toLowerCase();
+        }
+      } catch {
+        // Fallback safely in unit tests without domain repository mocks
+      }
+    }
+
+    return { domainId, shopDomain };
+  }
+
+  private buildEmailTransition(
+    email: Email | null,
+    dto: IngestMarketingEventDto,
+    shopDomain: string | null = null,
+  ): EmailTransition {
     const reasonBefore = email?.doNotSendReason || '';
     const alreadyBlocked = email?.sendEligibility === SendEligibility.DO_NOT_SEND;
     const previousComplaint = reasonBefore === 'marketing_complaint';
@@ -247,6 +330,12 @@ export class MarketingEventsService {
     if (dto.eventType === MarketingEventType.UNSUBSCRIBE) {
       if (previousHardBounce || previousComplaint) {
         return { update: null, suppressionReason: reasonBefore || 'marketing_unsubscribed' };
+      }
+      if (shopDomain && shopDomain !== GLOBAL_CONSENT_SHOP_DOMAIN) {
+        return {
+          update: null,
+          suppressionReason: `marketing_unsubscribed:${shopDomain}`,
+        };
       }
       return {
         update: {

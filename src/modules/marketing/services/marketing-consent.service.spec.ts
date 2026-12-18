@@ -72,21 +72,32 @@ describe('MarketingConsentService', () => {
     expect(transition(MarketingConsentAction.LEGACY_MARKED)).toBeNull();
   });
 
-  it('suppresses only explicit objection and unsubscribe actions', () => {
+  it('suppresses global email eligibility only for global objection/unsubscribe, not per-store opt-out', () => {
     const email = {
       sendEligibility: SendEligibility.SAFE_TO_SEND,
       verificationStatus: VerificationStatus.VALID,
     };
 
-    expect((service as any).suppressionUpdate(MarketingConsentAction.OBJECTED, email)).toEqual({
+    expect((service as any).suppressionUpdate(MarketingConsentAction.OBJECTED, email, 'global')).toEqual({
       sendEligibility: SendEligibility.DO_NOT_SEND,
       doNotSendReason: 'marketing_objected',
     });
-    expect((service as any).suppressionUpdate(MarketingConsentAction.UNSUBSCRIBED, email)).toEqual({
+    expect((service as any).suppressionUpdate(MarketingConsentAction.UNSUBSCRIBED, email, 'global')).toEqual({
       verificationStatus: VerificationStatus.UNSUBSCRIBED,
       sendEligibility: SendEligibility.DO_NOT_SEND,
       doNotSendReason: 'marketing_unsubscribed',
     });
+
+    expect((service as any).suppressionUpdate(
+      MarketingConsentAction.UNSUBSCRIBED,
+      email,
+      'asternuturi-pucioasa.ro',
+    )).toBeNull();
+    expect((service as any).suppressionUpdate(
+      MarketingConsentAction.OBJECTED,
+      email,
+      'asternuturi-pucioasa.ro',
+    )).toBeNull();
   });
 
   it('uses shop-scoped stable idempotency keys', () => {

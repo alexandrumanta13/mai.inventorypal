@@ -1,11 +1,15 @@
-import { GoneException, Injectable, NotFoundException } from '@nestjs/common';
+import { GoneException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomBytes } from 'crypto';
 import { Repository } from 'typeorm';
+import { Domain } from '@modules/domains/entities/domain.entity';
 import { IssueUnsubscribeTokenDto } from '../dto/issue-unsubscribe-token.dto';
 import { IngestMarketingEventDto } from '../dto/ingest-marketing-event.dto';
+import { MarketingCampaign } from '../entities/marketing-campaign.entity';
 import { MarketingCampaignRecipient } from '../entities/marketing-campaign-recipient.entity';
+import { MarketingConsentState } from '../entities/marketing-consent-event.entity';
+import { MarketingConsentCurrentState } from '../entities/marketing-consent-state.entity';
 import {
   MarketingEventProvider,
   MarketingEventType,
@@ -14,7 +18,14 @@ import {
   MarketingUnsubscribeToken,
   MarketingUnsubscribeTokenStatus,
 } from '../entities/marketing-unsubscribe-token.entity';
+import { GLOBAL_CONSENT_SHOP_DOMAIN } from './marketing-consent.service';
 import { MarketingEventsService } from './marketing-events.service';
+
+interface TokenStoreIdentity {
+  domainId: number | null;
+  shopDomain: string | null;
+  shopName: string | null;
+}
 
 @Injectable()
 export class MarketingUnsubscribeService {
@@ -25,6 +36,15 @@ export class MarketingUnsubscribeService {
     private readonly recipientRepository: Repository<MarketingCampaignRecipient>,
     private readonly eventsService: MarketingEventsService,
     private readonly configService: ConfigService,
+    @Optional()
+    @InjectRepository(MarketingCampaign)
+    private readonly campaignRepository?: Repository<MarketingCampaign>,
+    @Optional()
+    @InjectRepository(Domain)
+    private readonly domainRepository?: Repository<Domain>,
+    @Optional()
+    @InjectRepository(MarketingConsentCurrentState)
+    private readonly consentStateRepository?: Repository<MarketingConsentCurrentState>,
   ) {}
 
   async issue(dto: IssueUnsubscribeTokenDto) {
@@ -32,6 +52,8 @@ export class MarketingUnsubscribeService {
       where: { id: dto.recipientId },
     });
     if (!recipient) throw new NotFoundException('Marketing campaign recipient not found.');
+
+    const store = await this.resolveStoreForCampaign(recipient.campaignId || null);
 
     await this.tokenRepository.update(
       { recipientId: recipient.id, status: MarketingUnsubscribeTokenStatus.ACTIVE },
@@ -46,6 +68,8 @@ export class MarketingUnsubscribeService {
       campaignId: recipient.campaignId,
       recipientId: recipient.id,
       emailId: recipient.emailId,
+      domainId: store.domainId,
+      shopDomain: store.shopDomain,
       recipientEmail: recipient.recipientEmail.toLowerCase(),
       status: MarketingUnsubscribeTokenStatus.ACTIVE,
       expiresAt,
@@ -55,6 +79,9 @@ export class MarketingUnsubscribeService {
     const apiBase = this.baseUrl('MARKETING_PUBLIC_API_URL', 'http://localhost:3001/api');
     return {
       tokenId: token.id,
+      domainId: store.domainId,
+      shopDomain: store.shopDomain,
+      shopName: store.shopName,
       expiresAt: token.expiresAt,
       unsubscribeUrl: `${appBase}/unsubscribe/${rawToken}`,
       oneClickUrl: `${apiBase}/marketing/unsubscribe/${rawToken}`,
@@ -64,27 +91,40 @@ export class MarketingUnsubscribeService {
   async preview(rawToken: string) {
     const token = await this.getToken(rawToken);
     this.assertUsable(token);
+    const store = await this.resolveTokenStore(token);
+    const alreadyUnsubscribed = await this.isAlreadyUnsubscribed(token, store);
     return {
       status: token.status,
       recipient: this.maskEmail(token.recipientEmail),
       campaignId: token.campaignId,
+      domainId: store.domainId,
+      shopDomain: store.shopDomain,
+      shopName: store.shopName,
       expiresAt: token.expiresAt,
-      alreadyUnsubscribed: token.status === MarketingUnsubscribeTokenStatus.USED,
+      alreadyUnsubscribed,
     };
   }
 
   async unsubscribe(rawToken: string) {
     const token = await this.getToken(rawToken);
     this.assertUsable(token);
+    const store = await this.resolveTokenStore(token);
     const result = await this.eventsService.ingest({
       provider: MarketingEventProvider.INTERNAL,
       providerEventId: `unsubscribe-token-${token.id}`,
       eventType: MarketingEventType.UNSUBSCRIBE,
       recipientEmail: token.recipientEmail,
       campaignId: token.campaignId || undefined,
+      domainId: store.domainId || undefined,
+      shopDomain: store.shopDomain || undefined,
       recipientId: token.recipientId || undefined,
       occurredAt: new Date().toISOString(),
-      rawPayload: { source: 'one_click_unsubscribe', tokenId: token.id },
+      rawPayload: {
+        source: 'one_click_unsubscribe',
+        tokenId: token.id,
+        domainId: store.domainId,
+        shopDomain: store.shopDomain,
+      },
     } as IngestMarketingEventDto);
 
     if (token.status !== MarketingUnsubscribeTokenStatus.USED) {
@@ -97,7 +137,68 @@ export class MarketingUnsubscribeService {
       unsubscribed: true,
       alreadyUnsubscribed: result.duplicate,
       recipient: this.maskEmail(token.recipientEmail),
+      domainId: store.domainId,
+      shopDomain: store.shopDomain,
+      shopName: store.shopName,
     };
+  }
+
+  private async resolveStoreForCampaign(campaignId: number | null): Promise<TokenStoreIdentity> {
+    if (!campaignId || !this.campaignRepository) {
+      return { domainId: null, shopDomain: null, shopName: null };
+    }
+    const campaign = await this.campaignRepository.findOne({ where: { id: campaignId } });
+    if (!campaign) return { domainId: null, shopDomain: null, shopName: null };
+    return this.resolveDomainDetails(campaign.domainId || null, campaign.shopDomain || null);
+  }
+
+  private async resolveTokenStore(token: MarketingUnsubscribeToken): Promise<TokenStoreIdentity> {
+    if (token.domainId || token.shopDomain) {
+      return this.resolveDomainDetails(token.domainId || null, token.shopDomain || null);
+    }
+    return this.resolveStoreForCampaign(token.campaignId || null);
+  }
+
+  private async resolveDomainDetails(
+    domainId: number | null,
+    shopDomain: string | null,
+  ): Promise<TokenStoreIdentity> {
+    const normalizedShop = shopDomain?.trim().toLowerCase() || null;
+    if (!this.domainRepository) {
+      return {
+        domainId: domainId ? Number(domainId) : null,
+        shopDomain: normalizedShop,
+        shopName: normalizedShop,
+      };
+    }
+
+    let domain: Domain | null = null;
+    if (domainId) {
+      domain = await this.domainRepository.findOne({ where: { id: Number(domainId) } });
+    } else if (normalizedShop) {
+      domain = await this.domainRepository.findOne({ where: { domain_name: normalizedShop } });
+    }
+
+    return {
+      domainId: domain ? Number(domain.id) : (domainId ? Number(domainId) : null),
+      shopDomain: domain?.domain_name?.toLowerCase() || normalizedShop,
+      shopName: domain?.display_name || domain?.domain_name || normalizedShop,
+    };
+  }
+
+  private async isAlreadyUnsubscribed(
+    token: MarketingUnsubscribeToken,
+    store: TokenStoreIdentity,
+  ): Promise<boolean> {
+    if (token.status === MarketingUnsubscribeTokenStatus.USED) return true;
+    if (!token.emailId || !this.consentStateRepository) return false;
+    const state = await this.consentStateRepository.findOne({
+      where: {
+        emailId: token.emailId,
+        shopDomain: store.shopDomain || GLOBAL_CONSENT_SHOP_DOMAIN,
+      },
+    });
+    return state?.state === MarketingConsentState.UNSUBSCRIBED;
   }
 
   private async getToken(rawToken: string): Promise<MarketingUnsubscribeToken> {

@@ -31,6 +31,9 @@ export class MarketingTemplate {
   @Column({ type: 'varchar', length: 30, default: MarketingTemplateStatus.DRAFT })
   status: MarketingTemplateStatus;
 
+  @Column({ type: 'bigint', nullable: true })
+  domainId: number;
+
   @Column({ type: 'varchar', length: 255, default: '' })
   subject: string;
 

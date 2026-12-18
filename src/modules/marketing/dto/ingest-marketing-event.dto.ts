@@ -52,6 +52,16 @@ export class IngestMarketingEventDto {
   @IsOptional()
   @IsInt()
   @Min(1)
+  domainId?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  shopDomain?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
   recipientId?: number;
 
   @IsOptional()

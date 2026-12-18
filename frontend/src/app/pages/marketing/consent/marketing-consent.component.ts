@@ -135,8 +135,8 @@ export class MarketingConsentComponent implements OnInit {
     this.selectedConsent = null;
     this.selectedHistory = [];
     forkJoin({
-      detail: this.consentService.detail(row.emailId),
-      history: this.consentService.history(row.emailId),
+      detail: this.consentService.detail(row.emailId, row.shopDomain || undefined),
+      history: this.consentService.history(row.emailId, row.shopDomain || undefined),
     }).subscribe({
       next: ({ detail, history }) => {
         this.selectedConsent = detail;

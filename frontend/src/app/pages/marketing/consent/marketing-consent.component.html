@@ -100,8 +100,8 @@
                 } @else if (consentRows.length === 0) {
                   <tr><td colspan="6" class="consent-page__empty">No recorded permission decisions match these filters.</td></tr>
                 } @else {
-                  @for (row of consentRows; track row.emailId) {
-                    <tr [class.consent-page__row--selected]="selectedConsent?.emailId === row.emailId">
+                  @for (row of consentRows; track row.emailId + ':' + (row.shopDomain || 'global')) {
+                    <tr [class.consent-page__row--selected]="selectedConsent?.emailId === row.emailId && (selectedConsent?.shopDomain || 'global') === (row.shopDomain || 'global')">
                       <td><strong>{{ row.emailAddress }}</strong><small>Email #{{ row.emailId }}</small></td>
                       <td><span class="consent-page__status" [attr.data-state]="row.state">{{ label(row.state) }}</span></td>
                       <td><strong>{{ label(row.legalBasis) }}</strong><small>{{ label(row.source) }} · {{ row.policyVersion || 'No policy version' }}</small></td>

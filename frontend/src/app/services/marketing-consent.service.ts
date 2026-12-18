@@ -58,9 +58,11 @@ export interface MarketingConsentEvent {
 export interface MarketingConsentDetail {
   emailId: number;
   email: string;
+  shopDomain?: string | null;
   state: MarketingConsentState;
   legalBasis: string;
   evidence: MarketingConsentCurrentState | null;
+  states?: MarketingConsentCurrentState[];
   technicallySuppressed: boolean;
   suppressionReason: string | null;
 }
@@ -127,12 +129,16 @@ export class MarketingConsentService {
     return this.http.get<MarketingConsentPage>('/api/marketing/consent', { params });
   }
 
-  detail(emailId: number): Observable<MarketingConsentDetail> {
-    return this.http.get<MarketingConsentDetail>(`/api/marketing/consent/${emailId}`);
+  detail(emailId: number, shopDomain?: string): Observable<MarketingConsentDetail> {
+    let params = new HttpParams();
+    if (shopDomain?.trim()) params = params.set('shopDomain', shopDomain.trim());
+    return this.http.get<MarketingConsentDetail>(`/api/marketing/consent/${emailId}`, { params });
   }
 
-  history(emailId: number): Observable<MarketingConsentEvent[]> {
-    return this.http.get<MarketingConsentEvent[]>(`/api/marketing/consent/${emailId}/history`);
+  history(emailId: number, shopDomain?: string): Observable<MarketingConsentEvent[]> {
+    let params = new HttpParams();
+    if (shopDomain?.trim()) params = params.set('shopDomain', shopDomain.trim());
+    return this.http.get<MarketingConsentEvent[]>(`/api/marketing/consent/${emailId}/history`, { params });
   }
 
   recoverySummary(): Observable<MarketingCustomerRecoverySummary> {

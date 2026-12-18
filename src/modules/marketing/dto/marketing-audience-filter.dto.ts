@@ -13,6 +13,16 @@ import { MarketingConsentState } from '../entities/marketing-consent-event.entit
 
 export class MarketingAudienceFilterDto {
   @IsOptional()
+  @IsInt()
+  @Min(1)
+  domainId?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  shopDomain?: string;
+
+  @IsOptional()
   @IsString()
   @MaxLength(100)
   emailDomain?: string;

@@ -31,6 +31,12 @@ export class MarketingCampaign {
   @Column({ type: 'varchar', length: 30, default: MarketingCampaignStatus.DRAFT })
   status: MarketingCampaignStatus;
 
+  @Column({ type: 'bigint', nullable: true })
+  domainId: number;
+
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  shopDomain: string;
+
   @Column({ type: 'bigint' })
   templateId: number;
 

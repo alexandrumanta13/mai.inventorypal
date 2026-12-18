@@ -8,9 +8,16 @@ import {
 @Entity('marketing_consent_states')
 @Index('idx_marketing_consent_states_state', ['state', 'updatedAt'])
 @Index('idx_marketing_consent_states_source', ['source', 'updatedAt'])
+@Index('idx_marketing_consent_states_shop', ['shopDomain', 'state', 'updatedAt'])
 export class MarketingConsentCurrentState {
   @PrimaryColumn({ type: 'bigint' })
   emailId: number;
+
+  @PrimaryColumn({ type: 'varchar', length: 100, default: 'global' })
+  shopDomain: string;
+
+  @Column({ type: 'bigint', nullable: true })
+  domainId: number;
 
   @Column({ type: 'varchar', length: 255 })
   emailAddress: string;
@@ -26,9 +33,6 @@ export class MarketingConsentCurrentState {
 
   @Column({ type: 'bigint', unique: true })
   lastEventId: number;
-
-  @Column({ type: 'varchar', length: 100, nullable: true })
-  shopDomain: string;
 
   @Column({ type: 'varchar', length: 100, nullable: true })
   policyVersion: string;

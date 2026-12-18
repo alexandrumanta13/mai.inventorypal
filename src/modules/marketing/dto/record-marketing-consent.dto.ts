@@ -1,11 +1,13 @@
 import {
   IsEmail,
   IsEnum,
+  IsInt,
   IsISO8601,
   IsObject,
   IsOptional,
   IsString,
   MaxLength,
+  Min,
 } from 'class-validator';
 import {
   MarketingConsentAction,
@@ -36,6 +38,11 @@ export class RecordMarketingConsentDto {
   @IsString()
   @MaxLength(100)
   shopDomain?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  domainId?: number;
 
   @IsOptional()
   @IsString()

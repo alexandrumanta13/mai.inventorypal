@@ -1,4 +1,4 @@
-import { IsInt, IsString, MaxLength, Min } from 'class-validator';
+import { IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 
 export class CreateMarketingCampaignDto {
   @IsString()
@@ -8,4 +8,9 @@ export class CreateMarketingCampaignDto {
   @IsInt()
   @Min(1)
   templateId: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  domainId?: number;
 }

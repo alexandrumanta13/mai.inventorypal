@@ -116,6 +116,54 @@ describe('InventoryPalImportService recovery email selection', () => {
     expect(result).toEqual({ recorded: 1, duplicates: 0, skipped: 0 });
   });
 
+  it('maps Shopify myshopify.com consent events onto the canonical local store domain', async () => {
+    const record = jest.fn().mockResolvedValue({ duplicate: false });
+    const context = {
+      configService: { get: jest.fn().mockReturnValue('true') },
+      domainRepository: {
+        find: jest.fn().mockResolvedValue([
+          { id: 5, domain_name: 'depozituldeasternuturi.ro', display_name: 'Depozitul de Asternuturi' },
+        ]),
+      },
+      hasApiConfig: jest.fn().mockReturnValue(true),
+      fetchConsentEventsFromApi: jest.fn().mockResolvedValue([{
+        orderId: 8540,
+        authorizedDomainId: 9,
+        storeUrl: 'depozituldeasternuturi.myshopify.com',
+        storeName: 'depozituldeasternuturi',
+        platform: 'shopify',
+        email: 'client@gmail.com',
+        orderNumber: '#8540',
+        granted: false,
+        policyVersion: 'shopify-checkout-v1',
+        noticeText: 'Shopify checkout email marketing consent',
+        occurredAt: '2026-12-18T21:46:32.000Z',
+        ipAddress: '89.43.79.155',
+        userAgent: null,
+        sourceEventId: 'supplikit-order-8540-marketing-consent',
+      }]),
+      marketingConsentService: { record },
+      normalizeHost: service.normalizeHost,
+      normalizeDomainLabel: service.normalizeDomainLabel,
+      findLocalDomainBySource: service.findLocalDomainBySource,
+      isImportableEmail: service.isImportableEmail,
+      logger: { warn: jest.fn() },
+    };
+
+    const result = await service.reconcileMarketingConsentEvents.call(context, {
+      daysBack: 2,
+      limit: 5000,
+    });
+
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({
+      email: 'client@gmail.com',
+      shopDomain: 'depozituldeasternuturi.ro',
+      domainId: 5,
+      metadata: expect.objectContaining({ platform: 'shopify' }),
+    }), 'supplikit:depozituldeasternuturi.ro');
+    expect(result).toEqual({ recorded: 1, duplicates: 0, skipped: 0 });
+  });
+
   it('leaves the existing SuppliKit import unchanged while consent import is disabled', async () => {
     const context = {
       configService: { get: jest.fn().mockReturnValue('false') },

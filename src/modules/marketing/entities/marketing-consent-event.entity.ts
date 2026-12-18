@@ -75,6 +75,9 @@ export class MarketingConsentEvent {
   @Column({ type: 'varchar', length: 100, nullable: true })
   shopDomain: string;
 
+  @Column({ type: 'bigint', nullable: true })
+  domainId: number;
+
   @Column({ type: 'varchar', length: 191, nullable: true })
   orderReference: string;
 

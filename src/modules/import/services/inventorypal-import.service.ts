@@ -63,6 +63,7 @@ interface SyncConsentEventRow {
   authorizedDomainId: number;
   storeUrl: string | null;
   storeName: string | null;
+  platform?: string | null;
   email: string;
   orderNumber: string;
   granted: boolean;
@@ -1331,6 +1332,9 @@ export class InventoryPalImportService {
     }
 
     try {
+      const localDomains = (this.domainRepository?.find
+        ? await this.domainRepository.find()
+        : null) || [];
       const events = this.hasApiConfig()
         ? await this.fetchConsentEventsFromApi(options)
         : await this.fetchConsentEventsFromDatabase(options);
@@ -1345,9 +1349,18 @@ export class InventoryPalImportService {
           evaluated?.decision === 'auto_corrected_domain_typo' && evaluated.normalizedEmail
             ? evaluated.normalizedEmail
             : rawEmail;
-        const shopDomain = [event.storeUrl, event.storeName]
-          .map((value) => this.normalizeHost(value || ''))
-          .find((value) => value.includes('.') && !value.includes(' ')) || '';
+        const localDomain = typeof this.findLocalDomainBySource === 'function'
+          ? this.findLocalDomainBySource(
+            event.storeUrl || '',
+            event.storeName,
+            localDomains,
+          )
+          : null;
+        const shopDomain = localDomain?.domain_name?.trim().toLowerCase()
+          || [event.storeUrl, event.storeName]
+            .map((value) => this.normalizeHost(value || ''))
+            .find((value) => value.includes('.') && !value.includes(' '))
+          || '';
         if (
           !this.isImportableEmail(email)
           || !shopDomain
@@ -1357,6 +1370,9 @@ export class InventoryPalImportService {
           result.skipped++;
           continue;
         }
+
+        const platform = event.platform
+          || (String(event.storeUrl || '').toLowerCase().includes('myshopify.com') ? 'shopify' : 'woocommerce');
 
         try {
           const recorded = await this.marketingConsentService.record({
@@ -1370,6 +1386,7 @@ export class InventoryPalImportService {
               ? MarketingConsentLegalBasis.CONSENT
               : MarketingConsentLegalBasis.NONE,
             shopDomain,
+            domainId: localDomain ? Number(localDomain.id) : undefined,
             orderReference: event.orderNumber || String(event.orderId),
             policyVersion: event.policyVersion,
             noticeText: event.noticeText,
@@ -1377,7 +1394,7 @@ export class InventoryPalImportService {
             userAgent: event.userAgent || undefined,
             occurredAt: new Date(event.occurredAt).toISOString(),
             metadata: {
-              platform: 'woocommerce',
+              platform,
               transport: 'supplikit_order_reconciliation',
               supplikitOrderId: event.orderId,
               authorizedDomainId: event.authorizedDomainId,
@@ -1437,6 +1454,7 @@ export class InventoryPalImportService {
             o.authorizedDomainId,
             ad.store_url AS storeUrl,
             ad.store_name AS storeName,
+            ad.platform AS platform,
             o.customerEmail AS email,
             o.orderNumber,
             o.dateCreated AS occurredAt,
@@ -1445,7 +1463,11 @@ export class InventoryPalImportService {
           LEFT JOIN authorized_domains ad ON ad.id = o.authorizedDomainId
           WHERE o.orderType = 'order'
             AND o.dateCreated >= DATE_SUB(NOW(), INTERVAL ? DAY)
-            AND CAST(o.rawData AS CHAR) LIKE '%_mailpal_marketing_consent%'
+            AND (
+              CAST(o.rawData AS CHAR) LIKE '%_mailpal_marketing_consent%'
+              OR CAST(o.rawData AS CHAR) LIKE '%buyer_accepts_marketing%'
+              OR CAST(o.rawData AS CHAR) LIKE '%customerAcceptsMarketing%'
+            )
           ORDER BY o.dateCreated ASC, o.id ASC
           LIMIT ?
         `,
@@ -1465,15 +1487,27 @@ export class InventoryPalImportService {
     for (const item of Array.isArray(rawData.meta_data) ? rawData.meta_data : []) {
       if (item?.key) meta.set(String(item.key), item.value);
     }
-    const consent = meta.get('_mailpal_marketing_consent') ?? rawData._mailpal_marketing_consent;
+    const consent = meta.get('_mailpal_marketing_consent')
+      ?? rawData._mailpal_marketing_consent
+      ?? rawData.buyer_accepts_marketing
+      ?? rawData.customerAcceptsMarketing;
     if (consent === undefined || consent === null || consent === '') return null;
+    const isShopify = row.platform === 'shopify' || rawData.shopify_payload === true;
     return this.mapConsentEventRow({
       ...row,
-      granted: ['1', 'yes', 'true'].includes(String(consent).toLowerCase()),
-      policyVersion: meta.get('_mailpal_consent_policy_version') ?? rawData._mailpal_consent_policy_version,
-      noticeText: meta.get('_mailpal_consent_notice_text') ?? rawData._mailpal_consent_notice_text,
-      ipAddress: rawData.customer_ip_address || rawData._customer_ip_address,
-      userAgent: rawData.customer_user_agent || rawData._customer_user_agent,
+      granted: consent === true || ['1', 'yes', 'true'].includes(String(consent).toLowerCase()),
+      policyVersion: meta.get('_mailpal_consent_policy_version')
+        ?? rawData._mailpal_consent_policy_version
+        ?? (isShopify ? 'shopify-checkout-v1' : ''),
+      noticeText: meta.get('_mailpal_consent_notice_text')
+        ?? rawData._mailpal_consent_notice_text
+        ?? (isShopify ? 'Shopify checkout email marketing consent (Trimite-mi noutăți și oferte pe e-mail)' : ''),
+      ipAddress: rawData.customer_ip_address
+        || rawData._customer_ip_address
+        || meta.get('_shopify_client_browser_ip'),
+      userAgent: rawData.customer_user_agent
+        || rawData._customer_user_agent
+        || meta.get('_shopify_client_user_agent'),
       sourceEventId: `supplikit-order-${row.orderId}-marketing-consent`,
     });
   }
@@ -1484,6 +1518,7 @@ export class InventoryPalImportService {
       authorizedDomainId: Number(row.authorizedDomainId || row.domainId || 0),
       storeUrl: row.storeUrl || null,
       storeName: row.storeName || null,
+      platform: row.platform || null,
       email: String(row.email || row.customerEmail || ''),
       orderNumber: String(row.orderNumber || ''),
       granted: row.granted === true || ['1', 'yes', 'true'].includes(String(row.granted).toLowerCase()),

@@ -18,6 +18,7 @@ import { MarketingCampaignRecipient } from './entities/marketing-campaign-recipi
 import { MarketingDeliveryAttempt } from './entities/marketing-delivery-attempt.entity';
 import { MarketingCampaignsService } from './services/marketing-campaigns.service';
 import { Email } from '@modules/emails/entities/email.entity';
+import { Domain } from '@modules/domains/entities/domain.entity';
 import { MarketingEventsController } from './controllers/marketing-events.controller';
 import { MarketingUnsubscribeController } from './controllers/marketing-unsubscribe.controller';
 import { MarketingEvent } from './entities/marketing-event.entity';
@@ -42,6 +43,7 @@ import { MarketingShopConsentService } from './services/marketing-shop-consent.s
 
 @Module({
   imports: [TypeOrmModule.forFeature([
+    Domain,
     Email,
     MarketingAsset,
     MarketingCampaign,

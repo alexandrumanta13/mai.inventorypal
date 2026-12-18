@@ -9,6 +9,7 @@ export enum MarketingUnsubscribeTokenStatus {
 @Entity('marketing_unsubscribe_tokens')
 @Index('idx_marketing_unsubscribe_recipient', ['recipientId', 'status'])
 @Index('idx_marketing_unsubscribe_email', ['emailId', 'status'])
+@Index('idx_marketing_unsubscribe_shop', ['shopDomain', 'status'])
 export class MarketingUnsubscribeToken {
   @PrimaryGeneratedColumn('increment', { type: 'bigint' })
   id: number;
@@ -24,6 +25,12 @@ export class MarketingUnsubscribeToken {
 
   @Column({ type: 'bigint', nullable: true })
   emailId: number;
+
+  @Column({ type: 'bigint', nullable: true })
+  domainId: number;
+
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  shopDomain: string;
 
   @Column({ type: 'varchar', length: 255 })
   recipientEmail: string;

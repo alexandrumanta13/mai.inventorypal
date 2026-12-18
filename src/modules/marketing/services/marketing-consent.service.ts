@@ -1,7 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash } from 'crypto';
-import { DataSource, QueryFailedError, Repository } from 'typeorm';
+import { DataSource, EntityManager, QueryFailedError, Repository } from 'typeorm';
+import { Domain } from '@modules/domains/entities/domain.entity';
 import { Email } from '@modules/emails/entities/email.entity';
 import { SendEligibility } from '@shared/enums/email-validation.enum';
 import { VerificationStatus } from '@shared/enums/verification-status.enum';
@@ -14,6 +15,8 @@ import {
 } from '../entities/marketing-consent-event.entity';
 import { MarketingConsentCurrentState } from '../entities/marketing-consent-state.entity';
 
+export const GLOBAL_CONSENT_SHOP_DOMAIN = 'global';
+
 @Injectable()
 export class MarketingConsentService {
   constructor(
@@ -24,91 +27,154 @@ export class MarketingConsentService {
     @InjectRepository(Email)
     private readonly emailRepository: Repository<Email>,
     private readonly dataSource: DataSource,
+    @Optional()
+    @InjectRepository(Domain)
+    private readonly domainRepository?: Repository<Domain>,
   ) {}
 
-  async record(dto: RecordMarketingConsentDto, createdBy: string) {
+  normalizeShopDomain(value?: string | null): string | null {
+    const raw = String(value || '').trim().toLowerCase();
+    if (!raw || raw === GLOBAL_CONSENT_SHOP_DOMAIN) return null;
+    try {
+      const host = new URL(raw.includes('://') ? raw : `https://${raw}`).hostname.replace(/^www\./, '');
+      return host || null;
+    } catch {
+      return raw.replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0] || null;
+    }
+  }
+
+  private async resolveShopIdentity(dto: { shopDomain?: string | null; domainId?: number | null }): Promise<{
+    shopDomain: string | null;
+    stateShopKey: string;
+    domainId: number | null;
+  }> {
+    let normalizedShop = this.normalizeShopDomain(dto.shopDomain);
+    let resolvedDomainId = dto.domainId ? Number(dto.domainId) : null;
+
+    if (this.domainRepository) {
+      if (resolvedDomainId) {
+        const byId = await this.domainRepository.findOne({ where: { id: resolvedDomainId } });
+        if (byId?.domain_name) {
+          normalizedShop = normalizedShop || this.normalizeShopDomain(byId.domain_name);
+          resolvedDomainId = Number(byId.id);
+        }
+      } else if (normalizedShop) {
+        const byName = await this.domainRepository.findOne({ where: { domain_name: normalizedShop } });
+        if (byName?.id) {
+          resolvedDomainId = Number(byName.id);
+          normalizedShop = this.normalizeShopDomain(byName.domain_name) || normalizedShop;
+        }
+      }
+    }
+
+    return {
+      shopDomain: normalizedShop,
+      stateShopKey: normalizedShop || GLOBAL_CONSENT_SHOP_DOMAIN,
+      domainId: resolvedDomainId,
+    };
+  }
+
+  async record(
+    dto: RecordMarketingConsentDto,
+    createdBy: string,
+    existingManager?: EntityManager,
+  ) {
     const normalizedEmail = dto.email.trim().toLowerCase();
-    const shopDomain = dto.shopDomain?.trim().toLowerCase() || null;
+    const { shopDomain, stateShopKey, domainId } = await this.resolveShopIdentity(dto);
     const sourceEventId = dto.sourceEventId.trim();
     const idempotencyKey = this.idempotencyKey(dto.source, shopDomain, sourceEventId);
     const resultingState = this.stateForAction(dto.action);
     const legalBasis = dto.legalBasis || this.defaultLegalBasis(resultingState);
-    this.validateEvidence(dto, resultingState, legalBasis);
+    this.validateEvidence({ ...dto, shopDomain: shopDomain || undefined }, resultingState, legalBasis);
 
-    try {
-      return await this.dataSource.transaction(async (manager) => {
-        const events = manager.getRepository(MarketingConsentEvent);
-        const states = manager.getRepository(MarketingConsentCurrentState);
-        const emails = manager.getRepository(Email);
-        const existing = await events.findOne({ where: { idempotencyKey } });
-        if (existing) {
-          return {
-            event: existing,
-            state: await states.findOne({ where: { emailId: existing.emailId } }),
-            duplicate: true,
-          };
-        }
+    const runInTx = async (manager: EntityManager) => {
+      const events = manager.getRepository(MarketingConsentEvent);
+      const states = manager.getRepository(MarketingConsentCurrentState);
+      const emails = manager.getRepository(Email);
+      const existing = await events.findOne({ where: { idempotencyKey } });
+      if (existing) {
+        const existingShopKey = existing.shopDomain || GLOBAL_CONSENT_SHOP_DOMAIN;
+        return {
+          event: existing,
+          state: await states.findOne({
+            where: { emailId: existing.emailId, shopDomain: existingShopKey },
+          }),
+          duplicate: true,
+        };
+      }
 
-        const email = await emails.findOne({ where: { email: normalizedEmail } });
-        if (!email) {
-          throw new NotFoundException(
-            'Email must be ingested before its marketing permission can be recorded.',
-          );
-        }
+      const email = await emails.findOne({ where: { email: normalizedEmail } });
+      if (!email) {
+        throw new NotFoundException(
+          'Email must be ingested before its marketing permission can be recorded.',
+        );
+      }
 
-        const occurredAt = new Date(dto.occurredAt || Date.now());
-        const event = await events.save(events.create({
+      const occurredAt = new Date(dto.occurredAt || Date.now());
+      const event = await events.save(events.create({
+        emailId: email.id,
+        emailAddress: normalizedEmail,
+        customerId: email.customerId || null,
+        action: dto.action,
+        resultingState,
+        legalBasis,
+        source: dto.source,
+        sourceEventId,
+        idempotencyKey,
+        shopDomain,
+        domainId,
+        orderReference: dto.orderReference?.trim() || null,
+        policyVersion: dto.policyVersion?.trim() || null,
+        noticeText: dto.noticeText?.trim() || null,
+        ipAddress: dto.ipAddress?.trim() || null,
+        userAgent: dto.userAgent?.trim() || null,
+        occurredAt,
+        metadata: dto.metadata || null,
+        createdBy: createdBy?.trim().toLowerCase() || null,
+      }));
+
+      const current = await states.findOne({
+        where: { emailId: email.id, shopDomain: stateShopKey },
+      });
+      const projectionShouldUpdate = this.shouldUpdateProjection(current, dto.action, occurredAt);
+      const state = projectionShouldUpdate
+        ? await states.save(states.create({
+          ...(current || {}),
           emailId: email.id,
+          shopDomain: stateShopKey,
+          domainId: domainId ?? current?.domainId ?? null,
           emailAddress: normalizedEmail,
-          customerId: email.customerId || null,
-          action: dto.action,
-          resultingState,
+          state: resultingState,
           legalBasis,
           source: dto.source,
-          sourceEventId,
-          idempotencyKey,
-          shopDomain,
-          orderReference: dto.orderReference?.trim() || null,
+          lastEventId: event.id,
           policyVersion: dto.policyVersion?.trim() || null,
-          noticeText: dto.noticeText?.trim() || null,
-          ipAddress: dto.ipAddress?.trim() || null,
-          userAgent: dto.userAgent?.trim() || null,
-          occurredAt,
-          metadata: dto.metadata || null,
-          createdBy: createdBy?.trim().toLowerCase() || null,
-        }));
+          evidenceAt: occurredAt,
+        }))
+        : current;
 
-        const current = await states.findOne({ where: { emailId: email.id } });
-        const projectionShouldUpdate = this.shouldUpdateProjection(current, dto.action, occurredAt);
-        const state = projectionShouldUpdate
-          ? await states.save(states.create({
-            ...(current || {}),
-            emailId: email.id,
-            emailAddress: normalizedEmail,
-            state: resultingState,
-            legalBasis,
-            source: dto.source,
-            lastEventId: event.id,
-            shopDomain,
-            policyVersion: dto.policyVersion?.trim() || null,
-            evidenceAt: occurredAt,
-          }))
-          : current;
+      const suppressionUpdate = projectionShouldUpdate
+        ? this.suppressionUpdate(dto.action, email, stateShopKey)
+        : null;
+      if (suppressionUpdate) await emails.update(email.id, suppressionUpdate);
 
-        const suppressionUpdate = projectionShouldUpdate
-          ? this.suppressionUpdate(dto.action, email)
-          : null;
-        if (suppressionUpdate) await emails.update(email.id, suppressionUpdate);
+      return { event, state, duplicate: false, projectionUpdated: projectionShouldUpdate };
+    };
 
-        return { event, state, duplicate: false, projectionUpdated: projectionShouldUpdate };
-      });
+    try {
+      return existingManager
+        ? await runInTx(existingManager)
+        : await this.dataSource.transaction(runInTx);
     } catch (error) {
       if (this.isDuplicateKey(error)) {
         const event = await this.eventRepository.findOne({ where: { idempotencyKey } });
         if (event) {
+          const existingShopKey = event.shopDomain || GLOBAL_CONSENT_SHOP_DOMAIN;
           return {
             event,
-            state: await this.stateRepository.findOne({ where: { emailId: event.emailId } }),
+            state: await this.stateRepository.findOne({
+              where: { emailId: event.emailId, shopDomain: existingShopKey },
+            }),
             duplicate: true,
           };
         }
@@ -117,25 +183,42 @@ export class MarketingConsentService {
     }
   }
 
-  async current(emailId: number) {
+  async current(emailId: number, shopDomain?: string) {
     const email = await this.emailRepository.findOne({ where: { id: emailId } });
     if (!email) throw new NotFoundException('Email not found.');
-    const state = await this.stateRepository.findOne({ where: { emailId } });
+    const normalizedShop = this.normalizeShopDomain(shopDomain);
+    const states = this.stateRepository.find
+      ? await this.stateRepository.find({
+        where: { emailId },
+        order: { evidenceAt: 'DESC' },
+      })
+      : [await this.stateRepository.findOne({ where: { emailId } })].filter(Boolean);
+    const state = normalizedShop
+      ? states.find((row) => row.shopDomain === normalizedShop) || null
+      : (shopDomain?.trim().toLowerCase() === GLOBAL_CONSENT_SHOP_DOMAIN
+        ? states.find((row) => row.shopDomain === GLOBAL_CONSENT_SHOP_DOMAIN) || null
+        : states[0] || null);
     return {
       emailId,
       email: email.email,
+      shopDomain: state?.shopDomain || normalizedShop || null,
       state: state?.state || MarketingConsentState.UNKNOWN,
       legalBasis: state?.legalBasis || MarketingConsentLegalBasis.NONE,
       evidence: state || null,
+      states,
       technicallySuppressed: email.sendEligibility === SendEligibility.DO_NOT_SEND,
       suppressionReason: email.doNotSendReason || null,
     };
   }
 
-  async history(emailId: number) {
-    await this.current(emailId);
+  async history(emailId: number, shopDomain?: string) {
+    await this.current(emailId, shopDomain);
+    const normalizedShop = this.normalizeShopDomain(shopDomain);
+    const where = normalizedShop
+      ? { emailId, shopDomain: normalizedShop }
+      : { emailId };
     return this.eventRepository.find({
-      where: { emailId },
+      where,
       order: { occurredAt: 'DESC', id: 'DESC' },
     });
   }
@@ -169,7 +252,7 @@ export class MarketingConsentService {
   }
 
   async summary() {
-    const [stateRows, sourceRows, shopRows, policyRows, totalEmails] = await Promise.all([
+    const [stateRows, sourceRows, shopRows, policyRows, distinctEmailsRow, totalEmails] = await Promise.all([
       this.stateRepository.createQueryBuilder('state')
         .select('state.state', 'key')
         .addSelect('COUNT(*)', 'count')
@@ -190,13 +273,18 @@ export class MarketingConsentService {
         .addSelect('COUNT(*)', 'count')
         .groupBy("COALESCE(state.policyVersion, 'none')")
         .getRawMany(),
+      this.stateRepository.createQueryBuilder('state')
+        .select('COUNT(DISTINCT state.emailId)', 'count')
+        .getRawOne(),
       this.emailRepository.count(),
     ]);
     const byState = this.rowsToMap(stateRows);
-    const marked = Object.values(byState).reduce((sum, count) => sum + count, 0);
+    const totalProjections = Object.values(byState).reduce((sum, count) => sum + count, 0);
+    const marked = Number(distinctEmailsRow?.count ?? totalProjections);
     return {
       totalEmails,
       marked,
+      totalProjections,
       unmarked: Math.max(0, totalEmails - marked),
       byState: {
         ...byState,
@@ -262,7 +350,15 @@ export class MarketingConsentService {
     }
   }
 
-  private suppressionUpdate(action: MarketingConsentAction, email: Email): Partial<Email> | null {
+  private suppressionUpdate(
+    action: MarketingConsentAction,
+    email: Email,
+    stateShopKey: string = GLOBAL_CONSENT_SHOP_DOMAIN,
+  ): Partial<Email> | null {
+    // Store-scoped commercial opt-out applies only to that store's consent row, never blocking other stores.
+    if (stateShopKey !== GLOBAL_CONSENT_SHOP_DOMAIN) {
+      return null;
+    }
     if (action === MarketingConsentAction.OBJECTED) {
       if (email.sendEligibility === SendEligibility.DO_NOT_SEND) return null;
       return {

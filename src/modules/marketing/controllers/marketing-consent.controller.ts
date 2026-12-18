@@ -29,12 +29,18 @@ export class MarketingConsentController {
   }
 
   @Get(':emailId')
-  current(@Param('emailId', ParseIntPipe) emailId: number) {
-    return this.consentService.current(emailId);
+  current(
+    @Param('emailId', ParseIntPipe) emailId: number,
+    @Query('shopDomain') shopDomain?: string,
+  ) {
+    return this.consentService.current(emailId, shopDomain);
   }
 
   @Get(':emailId/history')
-  history(@Param('emailId', ParseIntPipe) emailId: number) {
-    return this.consentService.history(emailId);
+  history(
+    @Param('emailId', ParseIntPipe) emailId: number,
+    @Query('shopDomain') shopDomain?: string,
+  ) {
+    return this.consentService.history(emailId, shopDomain);
   }
 }

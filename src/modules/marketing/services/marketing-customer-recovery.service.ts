@@ -36,8 +36,9 @@ export class MarketingCustomerRecoveryService {
     });
     if (existing) return { event: existing, duplicate: true };
 
+    const shopKey = input.shopDomain?.trim().toLowerCase() || 'global';
     const permission = await this.consentStateRepository.findOne({
-      where: { emailId: input.emailId },
+      where: { emailId: input.emailId, shopDomain: shopKey },
     });
     try {
       const event = await this.recoveryRepository.save(this.recoveryRepository.create({
