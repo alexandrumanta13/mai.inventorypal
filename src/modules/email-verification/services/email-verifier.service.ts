@@ -108,6 +108,20 @@ export class EmailVerifierService {
       return result;
     }
 
+    // Early check for profane/placeholder/test addresses before network DNS calls
+    const preFilterResult = this.filterValidator.validate(normalizedEmail);
+    if (preFilterResult.isProfaneOrPlaceholder) {
+      const result = this.createFailedResult(
+        normalizedEmail,
+        VerificationStatus.INVALID,
+        0,
+        { syntax: syntaxResult, filter: preFilterResult },
+        Date.now() - startTime,
+      );
+      await this.saveVerification(normalizedEmail, result);
+      return result;
+    }
+
     // Layer 2: DNS Validation
     const dnsResult = await this.dnsValidator.validate(normalizedEmail);
 
@@ -853,6 +867,25 @@ export class EmailVerifierService {
 
       // Update email record (also backfill emailDomain if null)
       const resolvedDomain = emailRecord.emailDomain || extractEmailDomain(email) || null;
+      const eligibilityUpdate = this.sendEligibilityService.buildUpdate({
+        verificationStatus: result.status,
+        qualityScore: result.qualityScore,
+        gmailCategory: emailRecord.gmailCategory,
+        hasTypo: nextHasTypo,
+        typoResolutionStatus: nextTypoResolutionStatus,
+        isDisposable: result.isDisposable,
+        isRoleBased: result.isRoleBased,
+        hasCustomer: Boolean(emailRecord.customerId),
+        hasValidSyntax: result.hasValidSyntax,
+        hasValidDns: result.hasValidDns,
+        hasValidSmtp: result.hasValidSmtp,
+      }, ExternalValidationProvider.INTERNAL);
+      if (result.details?.filter?.isProfaneOrPlaceholder) {
+        eligibilityUpdate.doNotSendReason =
+          result.details.filter.blockedCategory === 'profane'
+            ? 'profane_email_address'
+            : 'placeholder_or_test_email';
+      }
       await this.emailRepository.update(emailRecord.id, {
         emailDomain: resolvedDomain,
         verificationStatus: result.status,
@@ -865,19 +898,7 @@ export class EmailVerifierService {
         hasTypo: nextHasTypo,
         typoSuggestion: nextTypoSuggestion,
         lastVerifiedAt: new Date(),
-        ...this.sendEligibilityService.buildUpdate({
-          verificationStatus: result.status,
-          qualityScore: result.qualityScore,
-          gmailCategory: emailRecord.gmailCategory,
-          hasTypo: nextHasTypo,
-          typoResolutionStatus: nextTypoResolutionStatus,
-          isDisposable: result.isDisposable,
-          isRoleBased: result.isRoleBased,
-          hasCustomer: Boolean(emailRecord.customerId),
-          hasValidSyntax: result.hasValidSyntax,
-          hasValidDns: result.hasValidDns,
-          hasValidSmtp: result.hasValidSmtp,
-        }, ExternalValidationProvider.INTERNAL),
+        ...eligibilityUpdate,
       });
 
       // Save verification history

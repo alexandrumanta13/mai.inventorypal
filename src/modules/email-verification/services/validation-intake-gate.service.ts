@@ -99,7 +99,7 @@ export class ValidationIntakeGateService {
 
   async evaluate(
     email: string | null | undefined,
-    _context: { firstName?: string | null; lastName?: string | null; fullName?: string | null } = {},
+    context: { firstName?: string | null; lastName?: string | null; fullName?: string | null } = {},
   ): Promise<IntakeDecision> {
     const normalizedEmail = this.normalizeEmail(email);
 
@@ -148,7 +148,14 @@ export class ValidationIntakeGateService {
       };
     }
 
-    const filterResult = this.filterValidator.validate(normalizedEmail);
+    const filterResult = this.filterValidator.validate(normalizedEmail, context);
+    if (filterResult.isProfaneOrPlaceholder) {
+      return this.blocked(
+        normalizedEmail,
+        'test_or_placeholder',
+        filterResult.reason || 'Profane or placeholder address',
+      );
+    }
     if (filterResult.hasSuggestedCorrection && filterResult.suggestedEmail) {
       const suggestedEmail = this.normalizeEmail(filterResult.suggestedEmail);
       const existingSuggested = await this.emailRepository.findOne({

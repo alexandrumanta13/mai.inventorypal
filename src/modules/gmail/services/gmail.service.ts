@@ -24,6 +24,16 @@ import {
   loadMailPalGmailMailboxes,
   resolveMailPalGmailMailbox,
 } from './gmail-mailbox-config';
+import {
+  ABUSE_SIGNAL_PATTERNS,
+  extractCustomerWrittenText,
+  hasHardcoreProfanity,
+  isExplicitStandaloneUnsubscribe,
+  isOrderOrSupportNotUnsubscribe,
+  isProductComplaintNotAbuse,
+  isTrivialCleanReply,
+  UNSUBSCRIBE_SIGNAL_PATTERNS,
+} from './email-signal-classification';
 
 export interface GmailRequestCounts {
   listRequests?: number;
@@ -141,18 +151,8 @@ export class GmailService {
   private readonly logger = new Logger(GmailService.name);
   private oauth2Client: OAuth2Client;
 
-  // Unsubscribe patterns (Romanian and English)
-  private readonly unsubscribePatterns = [
-    /\bunsubscribe\b/i,
-    /\bdezabonare\b/i,
-    /\boprește\b/i,
-    /\bstop\s+(sending|emails?|mail)/i,
-    /\bremove\s+me\b/i,
-    /\bdo\s+not\s+send\b/i,
-    /\bnu\s+mai\s+trimite/i,
-    /\bvreau\s+sa\s+ma\s+dezabonez/i,
-    /\bopt[\s-]?out\b/i,
-  ];
+  // Unsubscribe patterns (Romanian and English, including hostile permanent brand opt-out)
+  private readonly unsubscribePatterns = UNSUBSCRIBE_SIGNAL_PATTERNS;
 
   // Bounce-back patterns
   private readonly bouncePatterns = [
@@ -217,11 +217,7 @@ export class GmailService {
     /comenzi-noi@/i,
   ];
 
-  private readonly abusePatterns = [
-    /\b(fuck|shit|damn|bastard|asshole|bitch)\b/i,
-    /\b(muie|pula|pizda|futut|cacat|labagiu)\b/i,
-    /\b(idiot|cretin|prost|tembel|imbecil)\b/i,
-  ];
+  private readonly abusePatterns = ABUSE_SIGNAL_PATTERNS;
 
   /**
    * Check if email is a REPLY (Re:, Fwd:, răspuns)
@@ -1154,33 +1150,60 @@ export class GmailService {
             continue;
           }
 
-          const hasUnsubscribePattern = this.hasAnyPattern(this.unsubscribePatterns, fullText);
-          const hasAbusePattern = this.hasAnyPattern(this.abusePatterns, fullText);
-          let category: 'unsubscribe' | 'abuse' | 'clean' | 'ignore' | 'uncertain' = hasUnsubscribePattern
-            ? 'unsubscribe'
-            : hasAbusePattern
-              ? 'abuse'
-              : 'clean';
-          let confidence = hasUnsubscribePattern || hasAbusePattern ? 85 : 0;
+          const cleanCustomerBody = extractCustomerWrittenText(body);
+          const customerSignalText = `${context.subjectHeader}\n${cleanCustomerBody}`;
 
-          if (
+          const hasUnsubscribePattern = this.hasAnyPattern(this.unsubscribePatterns, customerSignalText);
+          const hasAbusePattern = this.hasAnyPattern(this.abusePatterns, customerSignalText);
+          let category: 'unsubscribe' | 'abuse' | 'clean' | 'ignore' | 'uncertain' = 'clean';
+          let confidence = 0;
+
+          if (hasHardcoreProfanity(customerSignalText)) {
+            category = 'abuse';
+            confidence = 95;
+          } else if (isExplicitStandaloneUnsubscribe(context.subjectHeader, cleanCustomerBody)) {
+            category = 'unsubscribe';
+            confidence = 95;
+          } else if (isTrivialCleanReply(cleanCustomerBody, context.subjectHeader)) {
+            category = 'clean';
+            confidence = 95;
+          } else if (
             this.llmCategorizationService.isAvailable() &&
-            (isReply || (!hasUnsubscribePattern && !hasAbusePattern))
+            (isReply || hasUnsubscribePattern || hasAbusePattern)
           ) {
             const llmResult = await this.llmCategorizationService.categorizeEmail({
               from: context.fromHeader,
               subject: context.subjectHeader,
-              body,
+              body: cleanCustomerBody,
             });
             result.llmAnalyzed++;
 
-            const hasPatternCategory = hasUnsubscribePattern || hasAbusePattern;
-            const llmHasUsefulResult = llmResult.category !== 'uncertain' && llmResult.confidence > 0;
-
-            if (!hasPatternCategory || llmHasUsefulResult) {
+            if (llmResult.category !== 'uncertain' && llmResult.confidence > 0) {
               category = llmResult.category;
               confidence = llmResult.confidence;
+            } else if (hasAbusePattern && !isProductComplaintNotAbuse(customerSignalText)) {
+              category = 'abuse';
+              confidence = 80;
+            } else if (hasUnsubscribePattern && !isOrderOrSupportNotUnsubscribe(context.subjectHeader, cleanCustomerBody)) {
+              category = 'unsubscribe';
+              confidence = 80;
             }
+          } else if (!this.llmCategorizationService.isAvailable()) {
+            if (hasAbusePattern && !isProductComplaintNotAbuse(customerSignalText)) {
+              category = 'abuse';
+              confidence = 85;
+            } else if (hasUnsubscribePattern && !isOrderOrSupportNotUnsubscribe(context.subjectHeader, cleanCustomerBody)) {
+              category = 'unsubscribe';
+              confidence = 85;
+            }
+          }
+
+          if (category === 'unsubscribe' && isOrderOrSupportNotUnsubscribe(context.subjectHeader, cleanCustomerBody)) {
+            category = 'clean';
+            confidence = 90;
+          } else if (category === 'abuse' && isProductComplaintNotAbuse(customerSignalText)) {
+            category = 'clean';
+            confidence = 90;
           }
 
           if (category === 'unsubscribe' && confidence >= 60) {
@@ -1471,15 +1494,21 @@ export class GmailService {
             }
           }
 
+          const cleanCustomerBody = extractCustomerWrittenText(body);
+          const customerSignalText = `${subjectHeader}\n${cleanCustomerBody}`;
+
           // Fallback to pattern matching if LLM not available or failed
-          if (!this.llmCategorizationService.isAvailable() || (!isUnsubscribe && !isBounce)) {
-            // Check for unsubscribe patterns (fallback)
+          if (!this.llmCategorizationService.isAvailable() && !isUnsubscribe && !isBounce) {
             for (const pattern of this.unsubscribePatterns) {
-              if (pattern.test(fullText)) {
+              if (pattern.test(customerSignalText)) {
                 isUnsubscribe = true;
                 break;
               }
             }
+          }
+
+          if (isUnsubscribe && isOrderOrSupportNotUnsubscribe(subjectHeader, cleanCustomerBody)) {
+            isUnsubscribe = false;
           }
 
           // Always check for bounces with patterns (LLM not needed for technical bounces)
@@ -2066,11 +2095,7 @@ export class GmailService {
       this.logger.log(`Searching Gmail for abuse with query: ${query}, pageToken: ${options.pageToken ? 'continuing' : 'starting'}`);
 
       // Abusive patterns (Romanian and English)
-      const abusePatterns = [
-        /\b(fuck|shit|damn|bastard|asshole|bitch)\b/i,
-        /\b(muie|pula|pizda|futut|cacat|labagiu)\b/i,
-        /\b(idiot|cretin|prost|tembel|imbecil)\b/i,
-      ];
+      const abusePatterns = this.abusePatterns;
 
       // Gmail API has a hard limit of 500 per request, so we need to paginate
       const maxResultsPerPage = 500;
@@ -2245,15 +2270,22 @@ export class GmailService {
             }
           }
 
+          const cleanAbuseBody = extractCustomerWrittenText(body);
+          const customerAbuseText = `${subjectHeader}\n${cleanAbuseBody}`;
+
           // Fallback to pattern matching if LLM not available or failed
           if (!this.llmCategorizationService.isAvailable() && !isAbusive) {
             // Check for abuse patterns (fallback)
             for (const pattern of abusePatterns) {
-              if (pattern.test(fullText)) {
+              if (pattern.test(customerAbuseText)) {
                 isAbusive = true;
                 break;
               }
             }
+          }
+
+          if (isAbusive && isProductComplaintNotAbuse(customerAbuseText)) {
+            isAbusive = false;
           }
 
           if (isAbusive) {

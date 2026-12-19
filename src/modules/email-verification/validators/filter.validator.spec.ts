@@ -120,4 +120,53 @@ describe('FilterValidator typo detection', () => {
       }),
     ).toBeNull();
   });
+
+  it('blocks profane, fake, and spam-trap email addresses', () => {
+    for (const bad of [
+      'muie@muie.com',
+      'savatraglamuie@yahoo.com',
+      'savadau@lamuie.voua',
+      'multa@muie.voua',
+      'saimispugetipula@hotmail.com',
+      'fututimortisorii@gmail.com',
+      'stop.sending.spam@fuckyou.com',
+      'pula.123@gmail.com',
+      'nuam@gmail.com',
+      'nuammail@yahoo.com',
+      'faraemail@gmail.com',
+      'spam@spam.com',
+      'test@example.com',
+      'test@test.ro',
+      'test12@euplatesc.ro',
+      'asdfgh@gmail.com',
+    ]) {
+      const res = validator.validate(bad);
+      expect({ email: bad, isValid: res.isValid, blocked: res.isProfaneOrPlaceholder }).toEqual({
+        email: bad,
+        isValid: false,
+        blocked: true,
+      });
+    }
+  });
+
+  it('never blocks legitimate Romanian customer names with lookalike syllable boundaries', () => {
+    const realCustomers: Array<[string, { firstName: string; lastName: string }]> = [
+      ['lupularisa@yahoo.com', { firstName: 'Larisa', lastName: 'Lupu' }],
+      ['lupulatima@gmail.com', { firstName: 'Latima', lastName: 'Lupu' }],
+      ['gruiasamuiel18@gmail.com', { firstName: 'Samuiel', lastName: 'Gruia' }],
+      ['stoenicacatalineugen@yahoo.com', { firstName: 'Cătălin Eugen', lastName: 'Stoenică' }],
+      ['ionicacatanoiu.06@gmail.com', { firstName: 'Ionică', lastName: 'Cătănoiu' }],
+      ['pircacatalin551@gmail.com', { firstName: 'Cătălin', lastName: 'Pîrcă' }],
+      ['monicacatrinoiu77@gmail.com', { firstName: 'Monica', lastName: 'Cătrinoiu' }],
+    ];
+
+    for (const [email, ctx] of realCustomers) {
+      const res = validator.validate(email, ctx);
+      expect({ email, isValid: res.isValid, blocked: res.isProfaneOrPlaceholder }).toEqual({
+        email,
+        isValid: true,
+        blocked: false,
+      });
+    }
+  });
 });

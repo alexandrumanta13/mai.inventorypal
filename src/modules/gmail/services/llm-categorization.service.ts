@@ -1,5 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import OpenAI from 'openai';
+import {
+  extractCustomerWrittenText,
+  hasHardcoreProfanity,
+  isExplicitStandaloneUnsubscribe,
+  isOrderOrSupportNotUnsubscribe,
+  isProductComplaintNotAbuse,
+  isTrivialCleanReply,
+} from './email-signal-classification';
 
 /**
  * LLM-based Email Categorization Service
@@ -55,39 +63,63 @@ export class LLMCategorizationService {
     }
 
     try {
-      // Truncate body to ~1000 chars to reduce token usage
-      const truncatedBody = emailData.body.substring(0, 1000);
+      const cleanBody = extractCustomerWrittenText(emailData.body || '');
+      const signalText = `${emailData.subject || ''}\n${cleanBody}`;
 
-      const prompt = `Analyze this email and categorize it precisely.
+      if (hasHardcoreProfanity(signalText)) {
+        return {
+          category: 'abuse',
+          confidence: 95,
+          reasoning: 'Explicit hardcore profanity detected in customer message',
+        };
+      }
+
+      if (isExplicitStandaloneUnsubscribe(emailData.subject || '', cleanBody)) {
+        return {
+          category: 'unsubscribe',
+          confidence: 95,
+          reasoning: 'Explicit standalone unsubscribe request',
+        };
+      }
+
+      if (isTrivialCleanReply(cleanBody, emailData.subject || '')) {
+        return {
+          category: 'clean',
+          confidence: 95,
+          reasoning: 'Short polite acknowledgement or empty reply after stripping quoted thread',
+        };
+      }
+
+      // Truncate stripped customer body to ~1000 chars to reduce token usage
+      const truncatedBody = cleanBody.substring(0, 1000);
+
+      const prompt = `Analyze ONLY what the customer wrote below (quoted thread history has already been removed) and categorize it into the exact 3-tier e-commerce policy.
 
 EMAIL DATA:
 From: ${emailData.from}
 Subject: ${emailData.subject}
-Body (first 1000 chars): ${truncatedBody}
+Customer message (first 1000 chars): ${truncatedBody}
 
-TASK:
-Categorize this email into ONE of these categories:
-1. "unsubscribe" - Client wants to UNSUBSCRIBE from marketing emails/newsletter (dezabonare, stop receiving promotional emails, opt-out from mailing list)
-2. "abuse" - Offensive, threatening, spam complaints, or abusive language
-3. "clean" - Normal customer email, customer service requests, questions, etc.
-4. "ignore" - Newsletter, promotion, automated marketing, unrelated spam, or non-customer bulk email
+CATEGORIES (choose ONE):
+1. "abuse" (GLOBAL BLOCK):
+   - Explicit profanity/vulgarity (RO/EN swear words), direct personal insults aimed at staff/company ("nesimțiților", "idioților", "cretinilor", "gunoaie"), explicit threats, OR fraud accusations ("țepari", "escroci", "hoților", "doar înșelați oamenii").
+   - DO NOT mark normal product/delivery complaints as "abuse"! Examples that MUST be "clean" (NOT "abuse"): "Am primit, e de proastă calitate", "Material prost", "Este o cârpă", "A întârziat coletul", "S-a cusut prost".
 
-CRITICAL DISTINCTIONS:
-❌ "Vreau să anulez comanda" = ORDER CANCELLATION (customer service) → "clean"
-✅ "Vreau să mă dezabonez" / "Stop sending me emails" → "unsubscribe"
-❌ "Am o problemă cu comanda" = CUSTOMER SERVICE → "clean"
-✅ "Remove me from your mailing list" → "unsubscribe"
+2. "unsubscribe" (PER-STORE MARKETING OPT-OUT):
+   - Explicit request to stop receiving marketing emails/newsletters/promotions ("vreau să mă dezabonez", "dezabonare", "nu mai trimiteți mailuri/oferte", "scoateți-mă din listă", "unsubscribe")
+   - OR explicit permanent hostile rejection of ever buying from this brand again ("Nu mai cumpăr în veci de la voi", "Nu mai comand niciodată de la voi", "Nu mai vreau să aud de voi").
+   - NEVER mark order cancellations or product refusals as "unsubscribe"! Examples that MUST be "clean" (NOT "unsubscribe"):
+     ❌ "Nu mai vreau" (on an order thread) → "clean"
+     ❌ "Îmi pare rău, nu mai doresc lenjeria" → "clean"
+     ❌ "Vreau să anulez comanda" / "Renunț la comandă" → "clean"
 
-IMPORTANT CONTEXT:
-- This email is NOT an order confirmation (already filtered out)
-- This email is NOT a delivery bounce (already filtered out)
-- Look for INTENT, not just keywords containing "comanda"/"order"
-- Order cancellation/returns/refunds = customer service = "clean"
-- Only mark "unsubscribe" if specifically requesting to stop receiving emails/newsletters
-- Replies to order emails might contain unsubscribe/abuse requests
-- Be precise: only mark as unsubscribe/abuse if truly relevant
+3. "clean" (KEEP ELIGIBLE):
+   - Normal customer service, order cancellations, returns, refunds, delivery inquiries, polite replies ("Mulțumesc"), or product quality complaints without profanity/fraud accusations.
 
-Romanian and English emails are both common.
+4. "ignore":
+   - Automated vendor/system/newsletter email not written by a customer.
+
+Romanian (with or without diacritics) and English are both common.
 
 RESPOND ONLY WITH VALID JSON:
 {
@@ -119,15 +151,29 @@ RESPOND ONLY WITH VALID JSON:
       }
 
       const result = JSON.parse(content);
+      let finalCategory: 'unsubscribe' | 'abuse' | 'clean' | 'ignore' | 'uncertain' =
+        result.category || 'uncertain';
+      let finalConfidence = Number(result.confidence || 0);
+      let finalReasoning = result.reasoning;
+
+      if (finalCategory === 'unsubscribe' && isOrderOrSupportNotUnsubscribe(emailData.subject || '', cleanBody)) {
+        finalCategory = 'clean';
+        finalConfidence = 90;
+        finalReasoning = 'Overridden: order/support message without marketing opt-out intent';
+      } else if (finalCategory === 'abuse' && isProductComplaintNotAbuse(signalText)) {
+        finalCategory = 'clean';
+        finalConfidence = 90;
+        finalReasoning = 'Overridden: product quality complaint without profanity or fraud accusation';
+      }
 
       this.logger.log(
-        `LLM categorized email: ${result.category} (confidence: ${result.confidence}%) - ${emailData.subject.substring(0, 50)}`,
+        `LLM categorized email: ${finalCategory} (confidence: ${finalConfidence}%) - ${(emailData.subject || '').substring(0, 50)}`,
       );
 
       return {
-      category: result.category || 'uncertain',
-        confidence: result.confidence || 0,
-        reasoning: result.reasoning,
+        category: finalCategory,
+        confidence: finalConfidence,
+        reasoning: finalReasoning,
       };
     } catch (error) {
       this.logger.error(`LLM categorization failed: ${error.message}`);

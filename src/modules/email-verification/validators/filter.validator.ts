@@ -9,6 +9,8 @@ export interface FilterValidationResult {
   isValid: boolean;
   isDisposable: boolean;
   isRoleBased: boolean;
+  isProfaneOrPlaceholder?: boolean;
+  blockedCategory?: 'profane' | 'placeholder';
   hasSuggestedCorrection: boolean;
   suggestedEmail?: string;
   reason?: string;
@@ -73,6 +75,61 @@ export class FilterValidator {
     'vom',
   ];
 
+  private readonly placeholderDomains = new Set([
+    'example.com',
+    'example.org',
+    'example.net',
+    'example.ro',
+    'test.com',
+    'test.ro',
+    'test.org',
+    'spam.com',
+    'spam.ro',
+    'fake.com',
+    'fakemail.com',
+    'noemail.com',
+    'nomail.com',
+    'nuam.ro',
+    'nuam.com',
+    'faraemail.ro',
+    'faramail.ro',
+    'localhost',
+    'invalid',
+  ]);
+
+  private readonly profaneDomains = new Set([
+    'muie.com',
+    'muie.ro',
+    'lamuie.ro',
+    'lamuie.com',
+    'pula.ro',
+    'pula.com',
+    'pizda.ro',
+    'pizda.com',
+    'fuckyou.com',
+    'fuck.com',
+    'fuckoff.com',
+    'shit.com',
+  ]);
+
+  private readonly exactProfaneNameTokens = new Set([
+    'muie',
+    'pula',
+    'pizda',
+    'cacat',
+    'futut',
+    'futai',
+    'curva',
+    'labagiu',
+    'sloboz',
+    'coaie',
+    'fuck',
+    'shit',
+    'bitch',
+    'asshole',
+    'cunt',
+  ]);
+
   constructor() {
     // Convert disposable domains array to Set for O(1) lookup
     this.disposableDomainsSet = new Set(disposableDomains);
@@ -109,7 +166,7 @@ export class FilterValidator {
   /**
    * Validate email against filters
    */
-  validate(email: string): FilterValidationResult {
+  validate(email: string, context: NameLocalPartContext = {}): FilterValidationResult {
     const normalizedEmail = email.trim().toLowerCase();
     const domain = this.extractDomain(normalizedEmail);
     const localPart = this.extractLocalPart(normalizedEmail);
@@ -119,10 +176,13 @@ export class FilterValidator {
         isValid: false,
         isDisposable: false,
         isRoleBased: false,
+        isProfaneOrPlaceholder: false,
         hasSuggestedCorrection: false,
         reason: 'Invalid email format',
       };
     }
+
+    const blockedCheck = this.detectProfaneOrPlaceholderEmail(normalizedEmail, context);
 
     // Check if disposable
     const isDisposable = this.isDisposableDomain(domain);
@@ -130,12 +190,19 @@ export class FilterValidator {
     // Check if role-based
     const isRoleBased = this.isRoleBasedEmail(localPart);
 
-    // Check for typos
-    const typoSuggestion = this.checkTypo(normalizedEmail);
+    // Check for typos (skip suggesting typos on profane/placeholder addresses)
+    const typoSuggestion = blockedCheck.matched ? null : this.checkTypo(normalizedEmail);
 
     // Determine if valid based on filters
     let isValid = true;
     const reasons: string[] = [];
+
+    if (blockedCheck.matched) {
+      isValid = false;
+      if (blockedCheck.reason) {
+        reasons.push(blockedCheck.reason);
+      }
+    }
 
     if (isDisposable) {
       isValid = false;
@@ -152,10 +219,119 @@ export class FilterValidator {
       isValid,
       isDisposable,
       isRoleBased,
+      isProfaneOrPlaceholder: blockedCheck.matched,
+      blockedCategory: blockedCheck.kind,
       hasSuggestedCorrection: !!typoSuggestion,
       suggestedEmail: typoSuggestion,
       reason: reasons.length > 0 ? reasons.join('; ') : undefined,
     };
+  }
+
+  /**
+   * Detect profane, fake/placeholder, or spam-trap email addresses while protecting
+   * legitimate Romanian names whose concatenated syllables contain lookalike substrings
+   * (e.g. Lupu Larisa -> lupularisa, Gruia Samuiel -> gruiasamuiel, Stoenica Catalin -> stoenicacatalin).
+   */
+  detectProfaneOrPlaceholderEmail(
+    email: string,
+    context: NameLocalPartContext = {},
+  ): { matched: boolean; kind?: 'profane' | 'placeholder'; reason?: string } {
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const localPart = this.extractLocalPart(normalizedEmail);
+    const domain = this.extractDomain(normalizedEmail);
+
+    if (!localPart || !domain) {
+      return { matched: false };
+    }
+
+    const domainParts = domain.split('.');
+    const tld = domainParts[domainParts.length - 1] || '';
+    const domainBase = domainParts[0] || '';
+
+    // 1. Fake / reserved / non-routable TLDs and placeholder domains
+    if (
+      this.placeholderDomains.has(domain) ||
+      domain.endsWith('.example.com') ||
+      domain.endsWith('.test') ||
+      domain.endsWith('.invalid') ||
+      domain.endsWith('.local') ||
+      domain.endsWith('.localhost') ||
+      tld === 'voua'
+    ) {
+      if (this.profaneDomains.has(domain) || /^(muie|lamuie|pula|pizda|fuck|fuckyou|shit)$/i.test(domainBase)) {
+        return { matched: true, kind: 'profane', reason: 'Profane email domain' };
+      }
+      return { matched: true, kind: 'placeholder', reason: 'Placeholder or test email domain' };
+    }
+
+    // 2. Profane domain names
+    if (
+      this.profaneDomains.has(domain) ||
+      /^(muie|lamuie|sugipula|bagapula|pula|pizda|futai|fuckyou|fuckoff|bullshit)$/i.test(domainBase)
+    ) {
+      return { matched: true, kind: 'profane', reason: 'Profane email domain' };
+    }
+
+    const baseLocal = localPart.split('+')[0];
+
+    // 3. Placeholder / spam-trap / "nu am email" local parts
+    if (
+      /^(?:test(?:ing|er)?\d*|nu[._-]?am\d*|n-am\d*|nu[._-]?am[._-]?e?mail\d*|nu[._-]?are(?:[._-]?e?mail)?\d*|nu[._-]?exista\d*|fara\d*|fara[._-]?e?mail\d*|no[._-]?e?mail\d*|spam(?:trap)?\d*|fake(?:mail)?\d*|nimic\d*|necunoscut\d*|unknown\d*|none\d*|null\d*|undefined\d*|asdf(?:g|gh|ghj|ghjk)?\d*|qwert(?:y|yu|yui)?\d*|zxcv(?:b|bn)?\d*|12345(?:6|67|678|6789)?|0000+)$/i.test(
+        baseLocal,
+      ) ||
+      localPart.startsWith('test+') ||
+      /^([a-z])\1{3,}\d*$/i.test(baseLocal)
+    ) {
+      return { matched: true, kind: 'placeholder', reason: 'Placeholder, test, or spam-trap local part' };
+    }
+
+    if (/^stop[._-]?sending[._-]?spam\d*$/i.test(baseLocal)) {
+      return { matched: true, kind: 'placeholder', reason: 'Anti-spam trap local part' };
+    }
+
+    // 4. Isolated profane tokens (delimited by start/end, separators [._+-], or digits)
+    const segmentedTokens = baseLocal
+      .split(/[._+-]+/)
+      .map((part) => part.replace(/^\d+|\d+$/g, ''))
+      .filter(Boolean);
+
+    if (
+      segmentedTokens.some((tok) =>
+        /^(muie|pula|pizda|cacat|fut|futut|futai|fututi|curva|labagiu|sloboz|coaie|fuck|fucking|fuckyou|fuckoff|motherfucker|shit|bullshit|bitch|asshole|bastard|cunt)$/i.test(
+          tok,
+        ),
+      )
+    ) {
+      return { matched: true, kind: 'profane', reason: 'Profane email local part' };
+    }
+
+    // 5. Unambiguous compound Romanian/English swear stems in unseparated local parts
+    const compactAlpha = baseLocal.replace(/[^a-z]/g, '');
+    const compoundProfanityRegex =
+      /(lamuie|damuie|iaumuie|multamuie|sugipul|sugepul|sugetipul|pugetipul|bagapul|bagamias|fututi|futuva|savafut|saifut|mortiimatii|mortiisorii|mortiivostri|pizdamatii|pulamea|pulata|puladan|pisamas|cacamas|fuckyou|fuckoff|motherfuck|kissmyass|suckmydick)/i;
+
+    if (compoundProfanityRegex.test(compactAlpha)) {
+      if (!this.isLocalPartExplainedByCleanName(compactAlpha, context)) {
+        return { matched: true, kind: 'profane', reason: 'Compound profane phrase in email local part' };
+      }
+    }
+
+    return { matched: false };
+  }
+
+  private isLocalPartExplainedByCleanName(compactLocalAlpha: string, context: NameLocalPartContext): boolean {
+    const tokens = this.getNameTokens(context).filter(
+      (tok) => tok.length >= 2 && !this.exactProfaneNameTokens.has(tok),
+    );
+    if (tokens.length === 0) {
+      return false;
+    }
+    const joinedForward = tokens.join('');
+    const joinedReverse = [...tokens].reverse().join('');
+    return (
+      (joinedForward.length >= 5 && (joinedForward.includes(compactLocalAlpha) || compactLocalAlpha.includes(joinedForward))) ||
+      (joinedReverse.length >= 5 && (joinedReverse.includes(compactLocalAlpha) || compactLocalAlpha.includes(joinedReverse)))
+    );
   }
 
   suggestNameLocalPartCorrection(
