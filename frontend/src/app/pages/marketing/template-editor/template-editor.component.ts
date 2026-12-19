@@ -126,6 +126,8 @@ export class TemplateEditorComponent implements OnInit, OnDestroy {
   private routeSub?: Subscription;
   private autosaveTimer: ReturnType<typeof setTimeout> | null = null;
   private productSearchTimer: ReturnType<typeof setTimeout> | null = null;
+  private previewRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private previewQueued = false;
   private changeSequence = 0;
   private autosaveQueued = false;
 
@@ -167,6 +169,7 @@ export class TemplateEditorComponent implements OnInit, OnDestroy {
     this.routeSub?.unsubscribe();
     if (this.autosaveTimer) clearTimeout(this.autosaveTimer);
     if (this.productSearchTimer) clearTimeout(this.productSearchTimer);
+    if (this.previewRefreshTimer) clearTimeout(this.previewRefreshTimer);
   }
 
   get currentBrandKit(): StoreBrandKit {
@@ -199,6 +202,36 @@ export class TemplateEditorComponent implements OnInit, OnDestroy {
 
   formatRon(price: number): string {
     return formatPriceRon(price);
+  }
+
+  productCols(block: StudioProductsBlock): 1 | 2 | 3 {
+    const c = Number(block?.columns);
+    return c === 1 || c === 2 || c === 3 ? c : 2;
+  }
+
+  setProductsColumns(block: StudioProductsBlock, cols: 1 | 2 | 3): void {
+    block.columns = cols;
+    if (this.studioDoc) {
+      const target = this.studioDoc.blocks.find((b) => b.id === block.id);
+      if (target && target.type === 'products') {
+        target.columns = cols;
+      }
+    }
+    this.markDirty();
+  }
+
+  setBlockAlign(
+    block: { id: string; align: 'left' | 'center' },
+    align: 'left' | 'center',
+  ): void {
+    block.align = align;
+    if (this.studioDoc) {
+      const target = this.studioDoc.blocks.find((b) => b.id === block.id);
+      if (target && (target.type === 'hero' || target.type === 'text')) {
+        target.align = align;
+      }
+    }
+    this.markDirty();
   }
 
   blockTypeLabel(type: StudioBlockType): string {
@@ -800,7 +833,11 @@ export class TemplateEditorComponent implements OnInit, OnDestroy {
   }
 
   compilePreviewHtml(): void {
-    if (!this.template || this.compiling) return;
+    if (!this.template) return;
+    if (this.compiling) {
+      this.previewQueued = true;
+      return;
+    }
     this.compiling = true;
     this.clearMessages();
     const mjml = this.getMjmlSource();
@@ -816,11 +853,16 @@ export class TemplateEditorComponent implements OnInit, OnDestroy {
           this.validation = result.validation;
           this.editorView = 'preview';
           this.compiling = false;
+          if (this.previewQueued) {
+            this.previewQueued = false;
+            this.compilePreviewHtml();
+          }
         },
         error: (error) => {
           this.captureValidation(error);
           this.errorMessage = this.apiError(error, 'Compilarea MJML a eșuat.');
           this.compiling = false;
+          this.previewQueued = false;
         },
       });
   }
@@ -946,6 +988,13 @@ export class TemplateEditorComponent implements OnInit, OnDestroy {
     this.saveState = 'unsaved';
     this.message = '';
     this.scheduleAutosave();
+    if (this.editorView === 'preview') {
+      if (this.previewRefreshTimer) clearTimeout(this.previewRefreshTimer);
+      this.previewRefreshTimer = setTimeout(() => {
+        this.previewRefreshTimer = null;
+        if (this.editorView === 'preview') this.compilePreviewHtml();
+      }, 300);
+    }
   }
 
   onRawMjmlChange(): void {

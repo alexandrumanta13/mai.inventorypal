@@ -224,4 +224,44 @@ describe('Marketing Studio JSON -> MJML compiler, Brand Kits, Asset upload & Sto
       { sku: 'FBA-OOS-1', title: 'Lenjerie Epuizată', stock: 0 },
     ]);
   });
+
+  it('compiles 1, 2, and 3 products per row with explicit column widths so trailing items do not stretch', async () => {
+    const kit = getBrandKitByDomainId(1);
+    const sampleItems = [1, 2, 3, 4].map((n) => ({
+      sku: `FBA-COL-${n}`,
+      title: `Lenjerie Finet Model ${n}`,
+      slug: `lenjerie-finet-${n}`,
+      imageUrl: `https://fabricadeasternuturi.ro/wp-content/uploads/prod-${n}.png`,
+      productUrl: `https://fabricadeasternuturi.ro/magazin-asternuturi/lenjerie-finet-${n}/`,
+      regularPrice: 299,
+      salePrice: 149,
+      discountPercent: 50,
+      stock: 40,
+    }));
+
+    for (const [cols, expectedWidth] of [
+      [1, '100%'],
+      [2, '50%'],
+      [3, '33.33%'],
+    ] as const) {
+      const doc = createStarterStudioDocument(kit, `Cols ${cols}`);
+      const pBlock = doc.blocks.find((b) => b.type === 'products')!;
+      if (pBlock.type === 'products') {
+        pBlock.columns = cols;
+        pBlock.items = sampleItems;
+      }
+
+      const mjml = compileStudioDocumentToMjml(doc, kit);
+      expect(mjml).toContain(`<mj-column width="${expectedWidth}"`);
+      if (cols === 1) {
+        expect(mjml).toContain('width="260px"');
+      }
+
+      const compiled = await templatesService.compile(
+        contentService.render(mjml, {}, kit.domainId),
+      );
+      expect(compiled.errors).toEqual([]);
+      expect(compiled.html).toContain('Lenjerie Finet Model 4');
+    }
+  });
 });

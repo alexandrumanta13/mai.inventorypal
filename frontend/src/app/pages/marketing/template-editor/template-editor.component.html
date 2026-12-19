@@ -144,18 +144,19 @@
       <aside class="studio__left">
         <section class="studio__panel">
           <h2>Magazin & Brand Kit</h2>
-          <label class="studio__field">
-            <span>Magazin activ</span>
+          <div class="studio__field">
+            <label for="studio-active-store">Magazin activ</label>
             <select
+              id="studio-active-store"
               class="ui-select"
               [ngModel]="currentBrandKit.domainId"
-              (ngModelChange)="onStoreBrandChange($event)"
+              (ngModelChange)="onStoreBrandChange(+$event)"
             >
               @for (kit of brandKits; track kit.domainId) {
-                <option [ngValue]="kit.domainId">{{ kit.shopName }}</option>
+                <option [value]="kit.domainId">{{ kit.shopName }}</option>
               }
             </select>
-          </label>
+          </div>
           <div class="studio__sender-hint">
             <div><strong>From:</strong> {{ currentBrandKit.senderEmail }}</div>
             <div><strong>Reply-To:</strong> {{ currentBrandKit.replyToEmail }}</div>
@@ -347,13 +348,13 @@
                         } @else {
                           <div
                             class="eb-products__grid"
-                            [class.cols-1]="block.columns === 1 || viewportMode === 'mobile'"
-                            [class.cols-2]="block.columns === 2 && viewportMode !== 'mobile'"
-                            [class.cols-3]="block.columns === 3 && viewportMode !== 'mobile'"
+                            [class.cols-1]="productCols(block) === 1 || viewportMode === 'mobile'"
+                            [class.cols-2]="productCols(block) === 2 && viewportMode !== 'mobile'"
+                            [class.cols-3]="productCols(block) === 3 && viewportMode !== 'mobile'"
                           >
                             @for (prod of block.items; track prod.sku) {
                               @let liveQty = productLiveStock(prod.sku, prod.stock);
-                              <div class="eb-card" [class.is-oos]="liveQty !== null && liveQty <= 0">
+                              <article class="eb-card" [class.is-oos]="liveQty !== null && liveQty <= 0">
                                 @if (liveQty !== null) {
                                   <span class="eb-card__stock" [class.is-oos]="liveQty <= 0">
                                     {{ liveQty > 0 ? 'Stoc: ' + liveQty : 'STOC 0!' }}
@@ -377,7 +378,7 @@
                                 <span class="eb-btn eb-btn--sm" [style.background]="studioDoc.theme.accentColor || currentBrandKit.accentColor">
                                   {{ prod.ctaLabel || block.ctaLabel || 'Vezi produsul' }}
                                 </span>
-                              </div>
+                              </article>
                             }
                           </div>
                         }
@@ -564,13 +565,27 @@
                   <span>Link buton CTA (UTM adăugat automat)</span>
                   <input class="ui-input" type="url" [(ngModel)]="blk.ctaUrl" (ngModelChange)="markDirty()" />
                 </label>
-                <label class="studio__field">
+                <div class="studio__field">
                   <span>Aliniere</span>
-                  <select class="ui-select" [(ngModel)]="blk.align" (ngModelChange)="markDirty()">
-                    <option value="center">Centrat</option>
-                    <option value="left">Stânga</option>
-                  </select>
-                </label>
+                  <div class="studio__tabs studio__tabs--full" role="group" aria-label="Aliniere hero">
+                    <button
+                      type="button"
+                      [class.is-active]="blk.align === 'center'"
+                      [attr.aria-pressed]="blk.align === 'center'"
+                      (click)="setBlockAlign(blk, 'center')"
+                    >
+                      Centrat
+                    </button>
+                    <button
+                      type="button"
+                      [class.is-active]="blk.align === 'left'"
+                      [attr.aria-pressed]="blk.align === 'left'"
+                      (click)="setBlockAlign(blk, 'left')"
+                    >
+                      Stânga
+                    </button>
+                  </div>
+                </div>
               }
 
               @case ('text') {
@@ -597,13 +612,27 @@
                     <input class="ui-input" type="url" [(ngModel)]="blk.ctaUrl" (ngModelChange)="markDirty()" />
                   </label>
                 }
-                <label class="studio__field">
+                <div class="studio__field">
                   <span>Aliniere</span>
-                  <select class="ui-select" [(ngModel)]="blk.align" (ngModelChange)="markDirty()">
-                    <option value="left">Stânga</option>
-                    <option value="center">Centrat</option>
-                  </select>
-                </label>
+                  <div class="studio__tabs studio__tabs--full" role="group" aria-label="Aliniere text">
+                    <button
+                      type="button"
+                      [class.is-active]="blk.align === 'left'"
+                      [attr.aria-pressed]="blk.align === 'left'"
+                      (click)="setBlockAlign(blk, 'left')"
+                    >
+                      Stânga
+                    </button>
+                    <button
+                      type="button"
+                      [class.is-active]="blk.align === 'center'"
+                      [attr.aria-pressed]="blk.align === 'center'"
+                      (click)="setBlockAlign(blk, 'center')"
+                    >
+                      Centrat
+                    </button>
+                  </div>
+                </div>
               }
 
               @case ('products') {
@@ -618,14 +647,35 @@
                   <span>Subtitlu</span>
                   <input class="ui-input" type="text" [(ngModel)]="blk.sectionSubtitle" (ngModelChange)="markDirty()" />
                 </label>
-                <label class="studio__field">
+                <div class="studio__field">
                   <span>Produse pe rând (Desktop)</span>
-                  <select class="ui-select" [(ngModel)]="blk.columns" (ngModelChange)="markDirty()">
-                    <option [ngValue]="1">1 produs pe rând (mare)</option>
-                    <option [ngValue]="2">2 produse pe rând (recomandat)</option>
-                    <option [ngValue]="3">3 produse pe rând (compact)</option>
-                  </select>
-                </label>
+                  <div class="studio__tabs studio__tabs--full" role="group" aria-label="Produse pe rând">
+                    <button
+                      type="button"
+                      [class.is-active]="productCols(blk) === 1"
+                      [attr.aria-pressed]="productCols(blk) === 1"
+                      (click)="setProductsColumns(blk, 1)"
+                    >
+                      1 pe rând
+                    </button>
+                    <button
+                      type="button"
+                      [class.is-active]="productCols(blk) === 2"
+                      [attr.aria-pressed]="productCols(blk) === 2"
+                      (click)="setProductsColumns(blk, 2)"
+                    >
+                      2 pe rând
+                    </button>
+                    <button
+                      type="button"
+                      [class.is-active]="productCols(blk) === 3"
+                      [attr.aria-pressed]="productCols(blk) === 3"
+                      (click)="setProductsColumns(blk, 3)"
+                    >
+                      3 pe rând
+                    </button>
+                  </div>
+                </div>
                 <label class="studio__field">
                   <span>Text buton produs</span>
                   <input class="ui-input" type="text" [(ngModel)]="blk.ctaLabel" (ngModelChange)="markDirty()" />
@@ -861,14 +911,19 @@
   </header>
 
   <div class="studio-dialog__form">
-    <label class="studio__field">
-      <span>Magazin destinație</span>
-      <select class="ui-select" [(ngModel)]="cloneTargetDomainId" (ngModelChange)="onCloneTargetChange()">
+    <div class="studio__field">
+      <label for="studio-clone-store">Magazin destinație</label>
+      <select
+        id="studio-clone-store"
+        class="ui-select"
+        [ngModel]="cloneTargetDomainId"
+        (ngModelChange)="cloneTargetDomainId = +$event; onCloneTargetChange()"
+      >
         @for (kit of brandKits; track kit.domainId) {
-          <option [ngValue]="kit.domainId">{{ kit.shopName }} ({{ kit.shopDomain }})</option>
+          <option [value]="kit.domainId">{{ kit.shopName }} ({{ kit.shopDomain }})</option>
         }
       </select>
-    </label>
+    </div>
 
     <label class="studio__field">
       <span>Nume template nou</span>

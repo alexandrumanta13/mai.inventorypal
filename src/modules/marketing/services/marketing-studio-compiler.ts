@@ -516,6 +516,16 @@ export function compileStudioDocumentToMjml(
 
       case 'products': {
         const cols = [1, 2, 3].includes(Number(block.columns)) ? Number(block.columns) : 2;
+        const colWidth = cols === 1 ? '100%' : cols === 2 ? '50%' : '33.33%';
+        const colPad = cols === 1 ? '10px 24px' : cols === 3 ? '6px' : '8px';
+        const titleSize = cols === 1 ? '16px' : cols === 3 ? '12px' : '14px';
+        const titleLine = cols === 1 ? '22px' : cols === 3 ? '17px' : '20px';
+        const priceSize = cols === 1 ? '20px' : cols === 3 ? '15px' : '18px';
+        const oldPriceSize = cols === 3 ? '11px' : '13px';
+        const btnFontSize = cols === 3 ? '12px' : '13px';
+        const btnInnerPad = cols === 1 ? '11px 22px' : cols === 3 ? '8px 12px' : '10px 18px';
+        const imgWidthAttr = cols === 1 ? ' width="260px"' : '';
+
         if (block.sectionTitle?.trim() || block.sectionSubtitle?.trim()) {
           sections.push(`
     <mj-section background-color="#ffffff" padding="24px 24px 8px">
@@ -553,22 +563,22 @@ export function compileStudioDocumentToMjml(
                 && Number(item.salePrice) > 0
                 && Number(item.salePrice) < Number(item.regularPrice);
               const priceHtml = hasDiscount
-                ? `<span style="text-decoration:line-through;color:#94a3b8;font-size:13px;margin-right:6px;">${escapeHtml(formatPriceRon(item.regularPrice))}</span><strong style="color:#dc2626;font-size:18px;">${escapeHtml(formatPriceRon(Number(item.salePrice)))}</strong>`
-                : `<strong style="color:${escapeAttr(primaryColor)};font-size:18px;">${escapeHtml(formatPriceRon(item.regularPrice))}</strong>`;
+                ? `<span style="text-decoration:line-through;color:#94a3b8;font-size:${oldPriceSize};margin-right:6px;">${escapeHtml(formatPriceRon(item.regularPrice))}</span><strong style="color:#dc2626;font-size:${priceSize};">${escapeHtml(formatPriceRon(Number(item.salePrice)))}</strong>`
+                : `<strong style="color:${escapeAttr(primaryColor)};font-size:${priceSize};">${escapeHtml(formatPriceRon(item.regularPrice))}</strong>`;
               const badgeHtml =
                 block.showDiscountBadge && hasDiscount && Number(item.discountPercent) >= 5
                   ? `<mj-text align="center" padding="0 0 6px 0"><span style="display:inline-block;background:#fee2e2;color:#b91c1c;font-size:11px;font-weight:700;padding:3px 8px;border-radius:99px;">-${Math.round(Number(item.discountPercent))}%</span></mj-text>`
                   : '';
               const imgHtml = item.imageUrl?.trim()
-                ? `<mj-image src="${escapeAttr(item.imageUrl)}" alt="${escapeAttr(item.title)}" href="${prodHref}" border-radius="6px" padding="0 0 10px 0" />`
+                ? `<mj-image${imgWidthAttr} src="${escapeAttr(item.imageUrl)}" alt="${escapeAttr(item.title)}" href="${prodHref}" border-radius="6px" padding="0 0 10px 0" />`
                 : '';
 
-              return `      <mj-column padding="8px">
+              return `      <mj-column width="${colWidth}" padding="${colPad}">
         ${imgHtml}
         ${badgeHtml}
-        <mj-text align="center" color="${escapeAttr(textColor)}" font-size="14px" font-weight="600" line-height="20px" padding="0 4px 6px">${escapeHtml(item.title)}</mj-text>
-        <mj-text align="center" line-height="24px" padding="0 0 10px 0">${priceHtml}</mj-text>
-        <mj-button align="center" background-color="${escapeAttr(accentColor)}" color="#ffffff" font-size="13px" font-weight="700" border-radius="6px" inner-padding="10px 18px" href="${prodHref}" padding="0">${escapeHtml(item.ctaLabel || block.ctaLabel || 'Vezi produsul')}</mj-button>
+        <mj-text align="center" color="${escapeAttr(textColor)}" font-size="${titleSize}" font-weight="600" line-height="${titleLine}" padding="0 4px 6px">${escapeHtml(item.title)}</mj-text>
+        <mj-text align="center" line-height="22px" padding="0 0 10px 0">${priceHtml}</mj-text>
+        <mj-button align="center" background-color="${escapeAttr(accentColor)}" color="#ffffff" font-size="${btnFontSize}" font-weight="700" border-radius="6px" inner-padding="${btnInnerPad}" href="${prodHref}" padding="0">${escapeHtml(item.ctaLabel || block.ctaLabel || 'Vezi produsul')}</mj-button>
       </mj-column>`;
             })
             .join('\n');
