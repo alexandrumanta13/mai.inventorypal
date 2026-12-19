@@ -7,6 +7,11 @@ export class UpdateMarketingTemplateDto {
   revision?: number;
 
   @IsOptional()
+  @IsInt()
+  @Min(1)
+  domainId?: number | null;
+
+  @IsOptional()
   @IsString()
   @MaxLength(180)
   name?: string;

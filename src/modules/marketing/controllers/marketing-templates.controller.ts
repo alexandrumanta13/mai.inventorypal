@@ -8,6 +8,7 @@ import {
   Post,
   Req,
 } from '@nestjs/common';
+import { CloneMarketingTemplateDto } from '../dto/clone-marketing-template.dto';
 import { CompileMarketingTemplateDto } from '../dto/compile-marketing-template.dto';
 import { CreateMarketingTemplateDto } from '../dto/create-marketing-template.dto';
 import { UpdateMarketingTemplateDto } from '../dto/update-marketing-template.dto';
@@ -50,6 +51,19 @@ export class MarketingTemplatesController {
     return this.templatesService.update(id, dto);
   }
 
+  @Post(':id/clone')
+  cloneToStore(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CloneMarketingTemplateDto,
+  ) {
+    return this.templatesService.cloneToStore(id, dto);
+  }
+
+  @Get(':id/stock-check')
+  checkStock(@Param('id', ParseIntPipe) id: number) {
+    return this.templatesService.checkStock(id);
+  }
+
   @Post(':id/compile')
   async compile(
     @Param('id', ParseIntPipe) id: number,
@@ -82,6 +96,6 @@ export class MarketingTemplatesController {
     @Body() dto: CreateMarketingTestSendDto,
     @Req() request: any,
   ) {
-    return this.testSendsService.create(id, dto, request.user.email);
+    return this.testSendsService.create(id, dto, request.user?.email || 'system');
   }
 }

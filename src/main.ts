@@ -19,10 +19,10 @@ async function bootstrap() {
     process.exit(1);
   }
 
-  // Use Fastify behind Nginx reverse proxy
+  // Use Fastify behind Nginx reverse proxy (10 MB body limit for marketing banner uploads)
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter({ trustProxy: true }),
+    new FastifyAdapter({ trustProxy: true, bodyLimit: 10 * 1024 * 1024 }),
     {
       logger: ['error', 'warn', 'log', 'debug', 'verbose'],
       rawBody: true,

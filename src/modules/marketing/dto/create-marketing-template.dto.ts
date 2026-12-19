@@ -1,9 +1,14 @@
-import { IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsInt, IsObject, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 
 export class CreateMarketingTemplateDto {
   @IsString()
   @MaxLength(180)
   name: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  domainId?: number;
 
   @IsOptional()
   @IsString()

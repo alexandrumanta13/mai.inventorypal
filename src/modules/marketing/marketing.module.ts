@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { MarketingTemplatesController } from './controllers/marketing-templates.controller';
 import { MarketingAssetsController } from './controllers/marketing-assets.controller';
+import { MarketingCatalogController } from './controllers/marketing-catalog.controller';
 import { MarketingAsset } from './entities/marketing-asset.entity';
 import { MarketingTestSend } from './entities/marketing-test-send.entity';
 import { MarketingTemplate } from './entities/marketing-template.entity';
@@ -9,6 +10,7 @@ import { MarketingTemplateVersion } from './entities/marketing-template-version.
 import { MarketingTemplatesService } from './services/marketing-templates.service';
 import { MarketingTemplateContentService } from './services/marketing-template-content.service';
 import { MarketingAssetsService } from './services/marketing-assets.service';
+import { MarketingCatalogService } from './services/marketing-catalog.service';
 import { MarketingTestSendsService } from './services/marketing-test-sends.service';
 import { MARKETING_TEST_PROVIDER } from './providers/marketing-test-provider';
 import { NoopMarketingTestProvider } from './providers/noop-marketing-test.provider';
@@ -68,6 +70,7 @@ import { MarketingShopConsentService } from './services/marketing-shop-consent.s
   controllers: [
     MarketingTemplatesController,
     MarketingAssetsController,
+    MarketingCatalogController,
     MarketingCampaignsController,
     MarketingSegmentsController,
     MarketingConsentController,
@@ -91,6 +94,7 @@ import { MarketingShopConsentService } from './services/marketing-shop-consent.s
     MarketingTemplatesService,
     MarketingTemplateContentService,
     MarketingAssetsService,
+    MarketingCatalogService,
     MarketingTestSendsService,
     {
       provide: MARKETING_TEST_PROVIDER,

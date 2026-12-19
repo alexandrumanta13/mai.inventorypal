@@ -4,10 +4,12 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import mjml2html = require('mjml');
+import { CloneMarketingTemplateDto } from '../dto/clone-marketing-template.dto';
 import { CreateMarketingTemplateDto } from '../dto/create-marketing-template.dto';
 import { CompileMarketingTemplateDto } from '../dto/compile-marketing-template.dto';
 import { UpdateMarketingTemplateDto } from '../dto/update-marketing-template.dto';
@@ -16,35 +18,19 @@ import {
   MarketingTemplateStatus,
 } from '../entities/marketing-template.entity';
 import { MarketingTemplateVersion } from '../entities/marketing-template-version.entity';
+import { getBrandKitByDomainId } from './marketing-brand-kits';
+import { MarketingCatalogService, SuppliKitCatalogProduct } from './marketing-catalog.service';
+import {
+  compileStudioDocumentToMjml,
+  createStarterStudioDocument,
+  extractProductSkusFromStudioDoc,
+  GMAIL_CLIP_LIMIT_BYTES,
+  GMAIL_CLIP_WARNING_BYTES,
+  isStudioDocument,
+  retargetStudioDocToStore,
+  StudioDocument,
+} from './marketing-studio-compiler';
 import { MarketingTemplateContentService } from './marketing-template-content.service';
-
-const DEFAULT_MJML = `<mjml>
-  <mj-head>
-    <mj-title>MailPal campaign</mj-title>
-    <mj-preview>Preview text</mj-preview>
-    <mj-attributes>
-      <mj-all font-family="Arial, sans-serif" />
-      <mj-text color="#17233a" font-size="16px" line-height="24px" />
-      <mj-button background-color="#0f8278" color="#ffffff" border-radius="4px" />
-    </mj-attributes>
-  </mj-head>
-  <mj-body background-color="#eef3f5">
-    <mj-section background-color="#ffffff" padding="32px 24px">
-      <mj-column>
-        <mj-text font-size="26px" font-weight="700">Salut, {{first_name}}</mj-text>
-        <mj-text>Construiește aici conținutul campaniei.</mj-text>
-        <mj-button href="https://example.com">Vezi oferta</mj-button>
-      </mj-column>
-    </mj-section>
-    <mj-section padding="20px 24px">
-      <mj-column>
-        <mj-text align="center" color="#66758d" font-size="12px">
-          Nu mai dorești aceste mesaje? <a href="{{unsubscribe_url}}">Dezabonare</a>
-        </mj-text>
-      </mj-column>
-    </mj-section>
-  </mj-body>
-</mjml>`;
 
 @Injectable()
 export class MarketingTemplatesService {
@@ -55,6 +41,8 @@ export class MarketingTemplatesService {
     private readonly versionRepository: Repository<MarketingTemplateVersion>,
     private readonly dataSource: DataSource,
     private readonly contentService: MarketingTemplateContentService,
+    @Optional()
+    private readonly catalogService?: MarketingCatalogService,
   ) {}
 
   mergeTags() {
@@ -82,17 +70,42 @@ export class MarketingTemplatesService {
   }
 
   async create(dto: CreateMarketingTemplateDto): Promise<MarketingTemplate> {
-    const mjmlSource = dto.mjmlSource?.trim() || DEFAULT_MJML;
+    const domainId = dto.domainId ? Number(dto.domainId) : 1;
+    const kit = this.catalogService
+      ? await this.catalogService.resolveBrandKit(domainId)
+      : getBrandKitByDomainId(domainId);
+
+    let builderProject: Record<string, unknown> | null = dto.builderProject || null;
+    let mjmlSource = dto.mjmlSource?.trim() || '';
+
+    if (!mjmlSource && !builderProject) {
+      const starterDoc = createStarterStudioDocument(kit, dto.name);
+      builderProject = starterDoc as unknown as Record<string, unknown>;
+      mjmlSource = compileStudioDocumentToMjml(starterDoc, kit, {
+        title: dto.subject || dto.name,
+        preheader: dto.preheader || kit.announcementText,
+      });
+    } else if (!mjmlSource && isStudioDocument(builderProject)) {
+      mjmlSource = compileStudioDocumentToMjml(builderProject, kit, {
+        title: dto.subject || dto.name,
+        preheader: dto.preheader || kit.announcementText,
+      });
+    }
+
     const compiled = await this.compile(mjmlSource);
+    const subject = dto.subject?.trim() || '';
+    const preheader = dto.preheader?.trim() || kit.announcementText;
+
     const template = this.templateRepository.create({
       name: dto.name.trim(),
       description: dto.description?.trim() || null,
-      subject: dto.subject?.trim() || '',
-      preheader: dto.preheader?.trim() || '',
-      builderProject: dto.builderProject || null,
+      domainId: kit.domainId,
+      subject,
+      preheader,
+      builderProject,
       variablesSchema: dto.variablesSchema || this.contentService.schemaFor({
-        subject: dto.subject || '',
-        preheader: dto.preheader || '',
+        subject,
+        preheader,
         mjmlSource,
       }),
       mjmlSource,
@@ -125,20 +138,33 @@ export class MarketingTemplatesService {
       if (dto.description !== undefined) {
         template.description = dto.description.trim() || null;
       }
+      if (dto.domainId !== undefined) {
+        template.domainId = dto.domainId ? Number(dto.domainId) : null;
+      }
       if (dto.subject !== undefined) template.subject = dto.subject.trim();
       if (dto.preheader !== undefined) template.preheader = dto.preheader.trim();
       if (dto.builderProject !== undefined) template.builderProject = dto.builderProject;
       if (dto.variablesSchema !== undefined) template.variablesSchema = dto.variablesSchema;
-      if (dto.mjmlSource !== undefined) {
-        const compiled = await this.compile(dto.mjmlSource);
-        template.mjmlSource = dto.mjmlSource;
+
+      let nextMjml = dto.mjmlSource;
+      if (nextMjml === undefined && isStudioDocument(dto.builderProject)) {
+        const kit = getBrandKitByDomainId(template.domainId || dto.builderProject.domainId);
+        nextMjml = compileStudioDocumentToMjml(dto.builderProject, kit, {
+          title: template.subject || template.name,
+          preheader: template.preheader || kit.announcementText,
+        });
+      }
+
+      if (nextMjml !== undefined) {
+        const compiled = await this.compile(nextMjml);
+        template.mjmlSource = nextMjml;
         template.compiledHtml = compiled.html;
       }
 
       if (
         dto.subject !== undefined
         || dto.preheader !== undefined
-        || dto.mjmlSource !== undefined
+        || nextMjml !== undefined
       ) {
         template.variablesSchema = this.contentService.schemaFor({
           subject: template.subject,
@@ -152,6 +178,125 @@ export class MarketingTemplatesService {
     });
 
     return this.findOne(id);
+  }
+
+  async cloneToStore(id: number, dto: CloneMarketingTemplateDto): Promise<MarketingTemplate> {
+    const source = await this.findOne(id);
+    const targetKit = this.catalogService
+      ? await this.catalogService.resolveBrandKit(dto.targetDomainId)
+      : getBrandKitByDomainId(dto.targetDomainId);
+    const clonedName = (dto.name?.trim() || `${source.name} — ${targetKit.shopName}`).slice(0, 180);
+
+    let builderProject: Record<string, unknown> | null = source.builderProject
+      ? JSON.parse(JSON.stringify(source.builderProject))
+      : null;
+    let mjmlSource = source.mjmlSource;
+
+    if (isStudioDocument(builderProject)) {
+      const skus = extractProductSkusFromStudioDoc(builderProject);
+      const productsBySku = new Map<string, SuppliKitCatalogProduct>();
+      if (skus.length > 0 && this.catalogService) {
+        const catalogRes = await this.catalogService.searchProducts({
+          domainId: targetKit.domainId,
+          shopDomain: targetKit.shopDomain,
+          skus,
+          inStockOnly: false,
+          limit: Math.max(24, skus.length),
+        });
+        for (const prod of catalogRes.data) {
+          productsBySku.set(prod.sku, prod);
+        }
+      }
+
+      const retargetedDoc: StudioDocument = retargetStudioDocToStore(
+        builderProject,
+        targetKit,
+        productsBySku,
+        clonedName,
+      );
+      builderProject = retargetedDoc as unknown as Record<string, unknown>;
+      mjmlSource = compileStudioDocumentToMjml(retargetedDoc, targetKit, {
+        title: source.subject || clonedName,
+        preheader: source.preheader || targetKit.announcementText,
+      });
+    }
+
+    const compiled = await this.compile(mjmlSource);
+    const created = await this.templateRepository.save(
+      this.templateRepository.create({
+        name: clonedName,
+        description: source.description,
+        domainId: targetKit.domainId,
+        subject: source.subject,
+        preheader: source.preheader,
+        builderProject,
+        mjmlSource,
+        compiledHtml: compiled.html,
+        variablesSchema: this.contentService.schemaFor({
+          subject: source.subject,
+          preheader: source.preheader,
+          mjmlSource,
+        }),
+        status: MarketingTemplateStatus.DRAFT,
+      }),
+    );
+
+    return this.findOne(created.id);
+  }
+
+  async checkStock(id: number) {
+    const template = await this.findOne(id);
+    const skus = extractProductSkusFromStudioDoc(template.builderProject);
+    const kit = this.catalogService
+      ? await this.catalogService.resolveBrandKit(template.domainId)
+      : getBrandKitByDomainId(template.domainId);
+
+    if (!skus.length || !this.catalogService) {
+      return {
+        checkedSkus: skus.length,
+        allInStock: true,
+        outOfStock: [] as Array<{ sku: string; title: string; stock: number }>,
+        lowStock: [] as Array<{ sku: string; title: string; stock: number }>,
+        products: [] as SuppliKitCatalogProduct[],
+      };
+    }
+
+    const result = await this.catalogService.searchProducts({
+      domainId: kit.domainId,
+      shopDomain: kit.shopDomain,
+      skus,
+      inStockOnly: false,
+      limit: Math.max(24, skus.length),
+    });
+
+    const bySku = new Map(result.data.map((p) => [p.sku, p]));
+    const outOfStock: Array<{ sku: string; title: string; stock: number }> = [];
+    const lowStock: Array<{ sku: string; title: string; stock: number }> = [];
+
+    for (const sku of skus) {
+      const live = bySku.get(sku);
+      if (!live || !live.inStock || live.stock <= 0) {
+        outOfStock.push({
+          sku,
+          title: live?.title || sku,
+          stock: live?.stock ?? 0,
+        });
+      } else if (live.stock <= 5) {
+        lowStock.push({
+          sku,
+          title: live.title,
+          stock: live.stock,
+        });
+      }
+    }
+
+    return {
+      checkedSkus: skus.length,
+      allInStock: outOfStock.length === 0,
+      outOfStock,
+      lowStock,
+      products: result.data,
+    };
   }
 
   async compile(mjmlSource: string): Promise<{ html: string; errors: unknown[] }> {
@@ -179,19 +324,35 @@ export class MarketingTemplatesService {
     const template = await this.findOne(id);
     const subject = dto.subject ?? template.subject;
     const preheader = dto.preheader ?? template.preheader;
+    const renderedMjml = this.contentService.render(
+      dto.mjmlSource,
+      dto.sampleData,
+      template.domainId,
+    );
+    const compiled = await this.compile(renderedMjml);
+    const htmlBytes = Buffer.byteLength(compiled.html, 'utf8');
+    const gmailClippingStatus: 'safe' | 'warning' | 'clipped' =
+      htmlBytes >= GMAIL_CLIP_LIMIT_BYTES
+        ? 'clipped'
+        : htmlBytes >= GMAIL_CLIP_WARNING_BYTES
+          ? 'warning'
+          : 'safe';
+
     const validation = this.contentService.validate({
       subject,
       preheader,
       mjmlSource: dto.mjmlSource,
+      compiledHtml: compiled.html,
     });
-    const renderedMjml = this.contentService.render(dto.mjmlSource, dto.sampleData);
-    const compiled = await this.compile(renderedMjml);
 
     return {
       ...compiled,
+      htmlBytes,
+      gmailClipLimitBytes: GMAIL_CLIP_LIMIT_BYTES,
+      gmailClippingStatus,
       validation,
-      renderedSubject: this.contentService.render(subject, dto.sampleData),
-      renderedPreheader: this.contentService.render(preheader, dto.sampleData),
+      renderedSubject: this.contentService.render(subject, dto.sampleData, template.domainId),
+      renderedPreheader: this.contentService.render(preheader, dto.sampleData, template.domainId),
     };
   }
 
@@ -217,10 +378,12 @@ export class MarketingTemplatesService {
         throw new NotFoundException(`Marketing template ${id} not found`);
       }
 
+      const compiled = await this.compile(lockedTemplate.mjmlSource);
       const validation = this.contentService.validate({
         subject: lockedTemplate.subject,
         preheader: lockedTemplate.preheader,
         mjmlSource: lockedTemplate.mjmlSource,
+        compiledHtml: compiled.html,
       });
       if (!validation.valid) {
         throw new BadRequestException({
@@ -228,8 +391,6 @@ export class MarketingTemplatesService {
           validation,
         });
       }
-
-      const compiled = await this.compile(lockedTemplate.mjmlSource);
 
       const version = lockedTemplate.currentVersion + 1;
       const checksum = createHash('sha256')

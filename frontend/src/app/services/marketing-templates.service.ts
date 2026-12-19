@@ -1,10 +1,13 @@
 import { Injectable } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 
 export interface MarketingTemplateVersion {
   id: number;
   version: number;
+  subject: string;
+  preheader: string;
+  mjmlSource: string;
   checksum: string;
   createdAt: string;
 }
@@ -13,6 +16,7 @@ export interface MarketingTemplate {
   id: number;
   name: string;
   description: string | null;
+  domainId: number | null;
   status: 'draft' | 'active' | 'archived';
   subject: string;
   preheader: string;
@@ -29,6 +33,9 @@ export interface MarketingTemplate {
 
 export interface CompileResult {
   html: string;
+  htmlBytes?: number;
+  gmailClipLimitBytes?: number;
+  gmailClippingStatus?: 'safe' | 'warning' | 'clipped';
   errors: Array<{ message?: string; formattedMessage?: string }>;
   validation: TemplateContentValidation;
   renderedSubject: string;
@@ -59,10 +66,13 @@ export interface TemplateContentValidation {
   warnings: number;
   usedTags: string[];
   issues: TemplateContentIssue[];
+  htmlBytes?: number;
+  gmailClippingStatus?: 'safe' | 'warning' | 'clipped';
 }
 
 export interface UpdateMarketingTemplate {
   revision?: number;
+  domainId?: number | null;
   name?: string;
   description?: string;
   subject?: string;
@@ -91,6 +101,12 @@ export interface CreateMarketingAsset {
   altText?: string;
 }
 
+export interface UploadMarketingAsset {
+  name: string;
+  dataUrl: string;
+  altText?: string;
+}
+
 export interface MarketingTestSend {
   id: number;
   templateId: number;
@@ -106,6 +122,68 @@ export interface MarketingTestSend {
   errorMessage: string | null;
   completedAt: string | null;
   createdAt: string;
+}
+
+export interface StoreBrandKit {
+  domainId: number;
+  shopDomain: string;
+  shopName: string;
+  shopUrl: string;
+  platform: 'woocommerce' | 'shopify';
+  logoUrl: string;
+  logoAlt: string;
+  logoWidthPx: number;
+  senderName: string;
+  senderEmail: string;
+  replyToEmail: string;
+  supportEmail: string;
+  supportPhone: string;
+  primaryColor: string;
+  accentColor: string;
+  canvasBg: string;
+  surfaceColor: string;
+  textColor: string;
+  mutedTextColor: string;
+  announcementText: string;
+  benefits: [
+    { title: string; subtitle: string },
+    { title: string; subtitle: string },
+    { title: string; subtitle: string },
+  ];
+  footerTagline: string;
+}
+
+export interface SuppliKitCatalogProduct {
+  sku: string;
+  title: string;
+  baseName: string;
+  type: string;
+  slug: string | null;
+  productUrl: string;
+  imageUrl: string | null;
+  regularPrice: number;
+  salePrice: number | null;
+  effectivePrice: number;
+  discountPercent: number;
+  currency: string;
+  stock: number;
+  inStock: boolean;
+  availableOnStore: boolean;
+}
+
+export interface CatalogProductsResponse {
+  configured: boolean;
+  shopDomain: string;
+  platform: string;
+  data: SuppliKitCatalogProduct[];
+}
+
+export interface TemplateStockCheckResult {
+  checkedSkus: number;
+  allInStock: boolean;
+  outOfStock: Array<{ sku: string; title: string; stock: number }>;
+  lowStock: Array<{ sku: string; title: string; stock: number }>;
+  products: SuppliKitCatalogProduct[];
 }
 
 @Injectable({ providedIn: 'root' })
@@ -124,12 +202,27 @@ export class MarketingTemplatesService {
     return this.http.get<MarketingTemplate>(`/api/marketing/templates/${id}`);
   }
 
-  create(name: string): Observable<MarketingTemplate> {
-    return this.http.post<MarketingTemplate>('/api/marketing/templates', { name });
+  create(name: string, domainId = 1): Observable<MarketingTemplate> {
+    return this.http.post<MarketingTemplate>('/api/marketing/templates', { name, domainId });
   }
 
   update(id: number, payload: UpdateMarketingTemplate): Observable<MarketingTemplate> {
     return this.http.patch<MarketingTemplate>(`/api/marketing/templates/${id}`, payload);
+  }
+
+  cloneToStore(
+    id: number,
+    targetDomainId: number,
+    name?: string,
+  ): Observable<MarketingTemplate> {
+    return this.http.post<MarketingTemplate>(`/api/marketing/templates/${id}/clone`, {
+      targetDomainId,
+      ...(name?.trim() ? { name: name.trim() } : {}),
+    });
+  }
+
+  checkStock(id: number): Observable<TemplateStockCheckResult> {
+    return this.http.get<TemplateStockCheckResult>(`/api/marketing/templates/${id}/stock-check`);
   }
 
   compile(
@@ -170,6 +263,32 @@ export class MarketingTemplatesService {
 
   createAsset(payload: CreateMarketingAsset): Observable<MarketingAsset> {
     return this.http.post<MarketingAsset>('/api/marketing/assets', payload);
+  }
+
+  uploadAsset(payload: UploadMarketingAsset): Observable<MarketingAsset> {
+    return this.http.post<MarketingAsset>('/api/marketing/assets/upload', payload);
+  }
+
+  listBrandKits(): Observable<StoreBrandKit[]> {
+    return this.http.get<StoreBrandKit[]>('/api/marketing/catalog/brand-kits');
+  }
+
+  searchCatalogProducts(options: {
+    q?: string;
+    domainId?: number;
+    skus?: string[];
+    inStockOnly?: boolean;
+    limit?: number;
+  }): Observable<CatalogProductsResponse> {
+    let params = new HttpParams();
+    if (options.q?.trim()) params = params.set('q', options.q.trim());
+    if (options.domainId) params = params.set('domainId', String(options.domainId));
+    if (options.skus?.length) params = params.set('skus', options.skus.join(','));
+    if (options.inStockOnly !== undefined) {
+      params = params.set('inStockOnly', options.inStockOnly ? 'true' : 'false');
+    }
+    if (options.limit) params = params.set('limit', String(options.limit));
+    return this.http.get<CatalogProductsResponse>('/api/marketing/catalog/products', { params });
   }
 
   testSend(id: number, recipient: string): Observable<MarketingTestSend> {

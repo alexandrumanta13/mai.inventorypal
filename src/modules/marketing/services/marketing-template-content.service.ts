@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { getBrandKitByDomainId } from './marketing-brand-kits';
+import { GMAIL_CLIP_LIMIT_BYTES, GMAIL_CLIP_WARNING_BYTES } from './marketing-studio-compiler';
 
 export type TemplateContentField = 'subject' | 'preheader' | 'content';
 export type TemplateContentIssueSeverity = 'error' | 'warning';
@@ -27,6 +29,8 @@ export interface TemplateContentValidation {
   warnings: number;
   usedTags: string[];
   issues: TemplateContentIssue[];
+  htmlBytes?: number;
+  gmailClippingStatus?: 'safe' | 'warning' | 'clipped';
 }
 
 const MERGE_TAG_PATTERN = /{{\s*([a-zA-Z0-9_]+)\s*}}/g;
@@ -36,80 +40,104 @@ const MERGE_TAGS: MergeTagDefinition[] = [
   {
     key: 'first_name',
     token: '{{first_name}}',
-    label: 'First name',
-    description: 'Customer first name',
+    label: 'Prenume client',
+    description: 'Prenumele clientului',
     category: 'customer',
     sample: 'Alex',
   },
   {
     key: 'last_name',
     token: '{{last_name}}',
-    label: 'Last name',
-    description: 'Customer last name',
+    label: 'Nume client',
+    description: 'Numele de familie al clientului',
     category: 'customer',
     sample: 'Popescu',
   },
   {
     key: 'full_name',
     token: '{{full_name}}',
-    label: 'Full name',
-    description: 'Customer full name',
+    label: 'Nume complet',
+    description: 'Numele complet al clientului',
     category: 'customer',
     sample: 'Alex Popescu',
   },
   {
     key: 'email',
     token: '{{email}}',
-    label: 'Email',
-    description: 'Validated recipient address',
+    label: 'Email client',
+    description: 'Adresa validată a destinatarului',
     category: 'customer',
     sample: 'alex.popescu@example.com',
   },
   {
     key: 'company',
     token: '{{company}}',
-    label: 'Company',
-    description: 'Customer company, when available',
+    label: 'Companie',
+    description: 'Compania clientului (B2B)',
     category: 'customer',
     sample: 'Exemplu SRL',
   },
   {
     key: 'city',
     token: '{{city}}',
-    label: 'City',
-    description: 'Customer billing city',
+    label: 'Oraș',
+    description: 'Orașul din adresa de facturare',
     category: 'customer',
-    sample: 'Bucuresti',
+    sample: 'București',
+  },
+  {
+    key: 'shop_name',
+    token: '{{shop_name}}',
+    label: 'Nume magazin',
+    description: 'Numele magazinului asociat campaniei',
+    category: 'commerce',
+    sample: 'Fabrica de Așternuturi',
+  },
+  {
+    key: 'shop_url',
+    token: '{{shop_url}}',
+    label: 'URL magazin',
+    description: 'Adresa HTTPS a magazinului asociat',
+    category: 'commerce',
+    sample: 'https://fabricadeasternuturi.ro',
+  },
+  {
+    key: 'support_email',
+    token: '{{support_email}}',
+    label: 'Email suport magazin',
+    description: 'Adresa de suport a magazinului (office@...)',
+    category: 'commerce',
+    sample: 'office@fabricadeasternuturi.ro',
   },
   {
     key: 'total_orders',
     token: '{{total_orders}}',
-    label: 'Total orders',
-    description: 'Number of known customer orders',
+    label: 'Număr comenzi',
+    description: 'Numărul de comenzi ale clientului',
     category: 'commerce',
     sample: '4',
   },
   {
     key: 'total_spent',
     token: '{{total_spent}}',
-    label: 'Total spent',
-    description: 'Known customer spend in RON',
+    label: 'Total cumpărături',
+    description: 'Valoarea comenzilor în RON',
     category: 'commerce',
     sample: '1.249,90 lei',
   },
   {
     key: 'last_order_date',
     token: '{{last_order_date}}',
-    label: 'Last order date',
-    description: 'Most recent known order date',
+    label: 'Data ultimei comenzi',
+    description: 'Data celei mai recente comenzi',
     category: 'commerce',
-    sample: '10 iulie 2026',
+    sample: '10 decembrie 2026',
   },
   {
     key: 'unsubscribe_url',
     token: '{{unsubscribe_url}}',
-    label: 'Unsubscribe URL',
-    description: 'Unique suppression link generated for every recipient',
+    label: 'Link dezabonare',
+    description: 'Link unic de dezabonare pe magazin generat pentru fiecare destinatar',
     category: 'system',
     sample: 'https://inventorypal.ro/unsubscribe/preview-token',
     required: true,
@@ -122,10 +150,20 @@ export class MarketingTemplateContentService {
     return MERGE_TAGS.map((tag) => ({ ...tag }));
   }
 
+  storeDefaults(domainId?: number | null): Record<string, string> {
+    const kit = getBrandKitByDomainId(domainId);
+    return {
+      shop_name: kit.shopName,
+      shop_url: kit.shopUrl,
+      support_email: kit.supportEmail,
+    };
+  }
+
   validate(input: {
     subject: string;
     preheader: string;
     mjmlSource: string;
+    compiledHtml?: string | null;
   }): TemplateContentValidation {
     const subject = input.subject?.trim() || '';
     const preheader = input.preheader?.trim() || '';
@@ -207,6 +245,31 @@ export class MarketingTemplateContentService {
       });
     }
 
+    let htmlBytes: number | undefined;
+    let gmailClippingStatus: 'safe' | 'warning' | 'clipped' | undefined;
+    if (typeof input.compiledHtml === 'string' && input.compiledHtml.length > 0) {
+      htmlBytes = Buffer.byteLength(input.compiledHtml, 'utf8');
+      if (htmlBytes >= GMAIL_CLIP_LIMIT_BYTES) {
+        gmailClippingStatus = 'clipped';
+        issues.push({
+          code: 'gmail_html_clipped',
+          severity: 'warning',
+          field: 'content',
+          message: `HTML size (${(htmlBytes / 1024).toFixed(1)} KB) exceeds Gmail's 102 KB limit and will be clipped.`,
+        });
+      } else if (htmlBytes >= GMAIL_CLIP_WARNING_BYTES) {
+        gmailClippingStatus = 'warning';
+        issues.push({
+          code: 'gmail_html_near_clip',
+          severity: 'warning',
+          field: 'content',
+          message: `HTML size (${(htmlBytes / 1024).toFixed(1)} KB) is approaching Gmail's 102 KB clipping threshold.`,
+        });
+      } else {
+        gmailClippingStatus = 'safe';
+      }
+    }
+
     const errors = issues.filter((issue) => issue.severity === 'error').length;
     const warnings = issues.filter((issue) => issue.severity === 'warning').length;
 
@@ -216,12 +279,21 @@ export class MarketingTemplateContentService {
       warnings,
       usedTags,
       issues,
+      ...(htmlBytes !== undefined ? { htmlBytes, gmailClippingStatus } : {}),
     };
   }
 
-  render(text: string, overrides: Record<string, unknown> = {}): string {
+  render(
+    text: string,
+    overrides: Record<string, unknown> = {},
+    domainId?: number | null,
+  ): string {
+    const storeMap = domainId ? this.storeDefaults(domainId) : {};
     const values = new Map(
-      MERGE_TAGS.map((tag) => [tag.key, String(overrides[tag.key] ?? tag.sample)]),
+      MERGE_TAGS.map((tag) => [
+        tag.key,
+        String(overrides[tag.key] ?? storeMap[tag.key] ?? tag.sample),
+      ]),
     );
 
     return (text || '').replace(MERGE_TAG_PATTERN, (token, key: string) => {
@@ -240,7 +312,7 @@ export class MarketingTemplateContentService {
         .map((tag) => [
           tag.key,
           {
-            type: tag.key === 'unsubscribe_url' ? 'url' : 'string',
+            type: tag.key === 'unsubscribe_url' || tag.key === 'shop_url' ? 'url' : 'string',
             required: Boolean(tag.required),
             sample: tag.sample,
           },
