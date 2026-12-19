@@ -147,6 +147,13 @@ export class ElasticEmailIngestionService {
     status?: string;
     dryRun?: boolean;
   } = {}): Promise<ElasticEmailIngestionResult & { fetched: number; endpoint: string }> {
+    if (this.configService.get<string>('ELASTIC_EMAIL_ENABLED') === 'false') {
+      return {
+        ...this.createEmptyResult(Boolean(options.dryRun), 0),
+        fetched: 0,
+        endpoint: 'disabled_migrated_to_google_workspace',
+      };
+    }
     const apiKey = this.configService.get<string>('ELASTIC_EMAIL_API_KEY');
     if (!apiKey) {
       throw new Error('ELASTIC_EMAIL_API_KEY is not configured');

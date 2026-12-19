@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
 import { MarketingCustomerRecoveryService } from '@modules/marketing/services/marketing-customer-recovery.service';
@@ -20,6 +20,7 @@ import { Email } from '@modules/emails/entities/email.entity';
 import { EmailSource } from '@modules/emails/entities/email-source.entity';
 import { EmailsService, CreateEmailDto } from '@modules/emails/services/emails.service';
 import { SendEligibilityService } from '@modules/emails/services/send-eligibility.service';
+import { BounceRecoveryService } from '@modules/email-verification/services/bounce-recovery.service';
 import { ValidationIntakeGateService } from '@modules/email-verification/services/validation-intake-gate.service';
 import { ImportSourceType, ImportJobSourceType, ImportJobStatus } from '@shared/enums/import-source.enum';
 import { VerificationStatus } from '@shared/enums/verification-status.enum';
@@ -193,6 +194,8 @@ export class InventoryPalImportService {
     private readonly marketingCustomerRecoveryService: MarketingCustomerRecoveryService,
     private readonly marketingConsentService: MarketingConsentService,
     private readonly configService: ConfigService,
+    @Optional()
+    private readonly bounceRecoveryService?: BounceRecoveryService,
   ) {}
 
   async getSyncOverview(daysBack = 7): Promise<SyncOverview> {
@@ -376,6 +379,197 @@ export class InventoryPalImportService {
     }
 
     return lockedResult;
+  }
+
+  async ingestSupportSignal(input: {
+    signalType: 'hard_bounce' | 'unsubscribe' | 'abuse';
+    email: string;
+    sourceEventId: string;
+    authorizedDomainId?: number;
+    storeUrl?: string;
+    storeName?: string;
+    mailboxEmail?: string;
+    reason?: string;
+    occurredAt?: string;
+    ticketReference?: string;
+    actorEmail?: string;
+  }) {
+    if (!['hard_bounce', 'unsubscribe', 'abuse'].includes(input.signalType)) {
+      throw new BadRequestException('signalType must be hard_bounce, unsubscribe, or abuse.');
+    }
+    const normalizedEmail = String(input.email || '').trim().toLowerCase();
+    const sourceEventId = String(input.sourceEventId || '').trim();
+    if (!normalizedEmail || !sourceEventId) {
+      throw new BadRequestException('email and sourceEventId are required.');
+    }
+
+    if (
+      !this.isImportableEmail(normalizedEmail)
+      || /@(fabricadeasternuturi|fabrica-pucioasa|asternuturi-pucioasa|depozituldeasternuturi)\.ro$/i.test(normalizedEmail)
+    ) {
+      return {
+        accepted: true,
+        skipped: true,
+        reason: 'ignored_internal_or_non_importable_email',
+      };
+    }
+
+    const localDomains = (this.domainRepository?.find ? await this.domainRepository.find() : null) || [];
+    const supplikitDomainNameById: Record<number, string> = {
+      1: 'fabricadeasternuturi.ro',
+      4: 'fabrica-pucioasa.ro',
+      8: 'asternuturi-pucioasa.ro',
+      9: 'depozituldeasternuturi.ro',
+    };
+    const mailboxHost = String(input.mailboxEmail || '').includes('@')
+      ? String(input.mailboxEmail).trim().toLowerCase().split('@')[1]
+      : '';
+    const mappedHost = input.authorizedDomainId
+      ? supplikitDomainNameById[Number(input.authorizedDomainId)] || ''
+      : '';
+
+    const localDomain =
+      (typeof this.findLocalDomainBySource === 'function'
+        ? this.findLocalDomainBySource(
+          input.storeUrl || mailboxHost || mappedHost,
+          input.storeName || mailboxHost || mappedHost,
+          localDomains,
+        )
+        : null) || null;
+    const shopDomain =
+      localDomain?.domain_name?.trim().toLowerCase()
+      || this.normalizeHost(input.storeUrl || mailboxHost || mappedHost)
+      || null;
+    const domainId = localDomain ? Number(localDomain.id) : null;
+    const occurredAt = input.occurredAt && !Number.isNaN(new Date(input.occurredAt).getTime())
+      ? new Date(input.occurredAt)
+      : new Date();
+
+    let email = await this.emailRepository.findOne({ where: { email: normalizedEmail } });
+
+    if (input.signalType === 'hard_bounce') {
+      const update: Partial<Email> = {
+        verificationStatus: VerificationStatus.INVALID,
+        qualityScore: 0,
+        hasValidSmtp: false,
+        smtpResultCode: 'support_transactional_hard_bounce',
+        smtpErrorMessage: (input.reason || 'Transactional hard bounce reported by SuppliKit Support').slice(0, 255),
+        gmailCategory: 'bounce' as any,
+        lastGmailScanDate: occurredAt,
+        lastVerifiedAt: occurredAt,
+        sendEligibility: SendEligibility.DO_NOT_SEND,
+        doNotSendReason: email?.verificationStatus === VerificationStatus.UNSUBSCRIBED
+          ? 'bounce_after_unsubscribe'
+          : 'support_transactional_hard_bounce',
+      };
+
+      if (email) {
+        await this.emailRepository.update(email.id, update);
+      } else {
+        email = await this.emailRepository.save(this.emailRepository.create({
+          email: normalizedEmail,
+          emailDomain: normalizedEmail.split('@')[1] || null,
+          acquisitionSource: 'supplikit_support_bounce',
+          acquisitionDate: occurredAt,
+          ...update,
+        }));
+      }
+
+      if (this.bounceRecoveryService?.createCandidateFromBounce) {
+        await this.bounceRecoveryService
+          .createCandidateFromBounce(normalizedEmail, {
+            bouncedAt: occurredAt,
+            source: 'gmail_bounce',
+          })
+          .catch((err) => this.logger.warn(`Bounce recovery candidate skipped for ${normalizedEmail}: ${err.message}`));
+      }
+
+      return {
+        accepted: true,
+        skipped: false,
+        signalType: input.signalType,
+        scope: 'global',
+        email: normalizedEmail,
+        shopDomain,
+        domainId,
+      };
+    }
+
+    if (input.signalType === 'abuse') {
+      const update: Partial<Email> = {
+        verificationStatus: VerificationStatus.RISKY,
+        qualityScore: 0,
+        smtpErrorMessage: (input.reason || 'Abuse reported by SuppliKit Support').slice(0, 255),
+        gmailCategory: 'abuse' as any,
+        lastGmailScanDate: occurredAt,
+        lastVerifiedAt: occurredAt,
+        sendEligibility: SendEligibility.DO_NOT_SEND,
+        doNotSendReason: 'abuse_detected',
+      };
+      if (email) {
+        await this.emailRepository.update(email.id, update);
+      } else {
+        email = await this.emailRepository.save(this.emailRepository.create({
+          email: normalizedEmail,
+          emailDomain: normalizedEmail.split('@')[1] || null,
+          acquisitionSource: 'supplikit_support_abuse',
+          acquisitionDate: occurredAt,
+          ...update,
+        }));
+      }
+
+      return {
+        accepted: true,
+        skipped: false,
+        signalType: input.signalType,
+        scope: 'global',
+        email: normalizedEmail,
+        shopDomain,
+        domainId,
+      };
+    }
+
+    // Per-store commercial unsubscribe
+    if (!email) {
+      email = await this.emailRepository.save(this.emailRepository.create({
+        email: normalizedEmail,
+        emailDomain: normalizedEmail.split('@')[1] || null,
+        acquisitionSource: 'supplikit_support_unsubscribe',
+        acquisitionDate: occurredAt,
+        qualityScore: 0,
+        lastGmailScanDate: occurredAt,
+      }));
+    }
+
+    const consentResult = await this.marketingConsentService.record(
+      {
+        email: normalizedEmail,
+        action: MarketingConsentAction.UNSUBSCRIBED,
+        source: MarketingConsentSource.ACCOUNT,
+        sourceEventId,
+        shopDomain: shopDomain || undefined,
+        domainId: domainId || undefined,
+        occurredAt: occurredAt.toISOString(),
+        metadata: {
+          transport: 'supplikit_support_signal',
+          ticketReference: input.ticketReference || null,
+          mailboxEmail: input.mailboxEmail || null,
+          reason: input.reason || null,
+        },
+      },
+      input.actorEmail || `supplikit-support:${shopDomain || 'global'}`,
+    );
+
+    return {
+      accepted: true,
+      skipped: false,
+      duplicate: consentResult.duplicate,
+      signalType: input.signalType,
+      scope: shopDomain ? 'store' : 'global',
+      email: normalizedEmail,
+      shopDomain,
+      domainId,
+    };
   }
 
   async getRecoverableMissingEmails(options: {

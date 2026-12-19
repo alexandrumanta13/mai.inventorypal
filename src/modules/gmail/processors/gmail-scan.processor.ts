@@ -8,6 +8,8 @@ export type ScanType = 'smart' | 'unsubscribe' | 'orders' | 'abuse';
 
 export interface GmailScanJobData {
   scanType: ScanType;
+  account?: string;
+  inboundOnly?: boolean;
   maxResults?: number; // Optional: if not provided, scan ALL emails
   daysBack?: number;
   afterDate?: string;
@@ -58,11 +60,11 @@ export class GmailScanProcessor extends WorkerHost {
    * If maxResults is not provided, scans ALL emails until no more pages
    */
   async process(job: Job<GmailScanJobData>, token?: string): Promise<ScanProgress> {
-    const { scanType, maxResults, daysBack, afterDate, beforeDate, autoUpdate, batchSize = 500 } = job.data;
+    const { scanType, account, inboundOnly, maxResults, daysBack, afterDate, beforeDate, autoUpdate, batchSize = 500 } = job.data;
 
     const scanAll = !maxResults;
     this.logger.log(
-      `Starting ${scanType} scan job ${job.id}: ${scanAll ? 'SCAN ALL EMAILS' : `maxResults=${maxResults}`}, daysBack=${daysBack}, afterDate=${afterDate}, beforeDate=${beforeDate}`,
+      `Starting ${scanType} scan job ${job.id}${account ? ` (${account})` : ''}: ${scanAll ? 'SCAN ALL EMAILS' : `maxResults=${maxResults}`}, daysBack=${daysBack}, afterDate=${afterDate}, beforeDate=${beforeDate}, inboundOnly=${Boolean(inboundOnly)}`,
     );
 
     const progress: ScanProgress = {
@@ -77,7 +79,7 @@ export class GmailScanProcessor extends WorkerHost {
 
     Object.assign(progress, job.data.savedProgress || {});
     try {
-      await this.scanControl.assertAllowed();
+      await this.scanControl.assertAllowed(account);
       // Freeze relative windows so a delayed retry scans the same mailbox interval.
       if (!job.data.windowFrozen) {
         await job.updateData({ ...job.data, windowFrozen: true, beforeDate: job.data.beforeDate || new Date(job.timestamp).toISOString(),
@@ -105,6 +107,8 @@ export class GmailScanProcessor extends WorkerHost {
         switch (scanType) {
           case 'smart':
             batchResult = await this.gmailService.scanGmailSmart({
+              account,
+              inboundOnly,
               maxResults: batchMaxResults,
               daysBack,
               afterDate: job.data.afterDate,
@@ -123,6 +127,7 @@ export class GmailScanProcessor extends WorkerHost {
 
           case 'unsubscribe':
             batchResult = await this.gmailService.scanGmailForUnsubscribes({
+              account,
               maxResults: batchMaxResults,
               daysBack,
               afterDate: job.data.afterDate,
@@ -137,6 +142,7 @@ export class GmailScanProcessor extends WorkerHost {
 
           case 'orders':
             batchResult = await this.gmailService.scanGmailForOrders({
+              account,
               maxResults: batchMaxResults,
               daysBack,
               afterDate: job.data.afterDate,
@@ -151,6 +157,7 @@ export class GmailScanProcessor extends WorkerHost {
 
           case 'abuse':
             batchResult = await this.gmailService.scanGmailForAbuse({
+              account,
               maxResults: batchMaxResults,
               daysBack,
               afterDate: job.data.afterDate,

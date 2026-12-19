@@ -5,6 +5,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { CustomersModule } from '../customers/customers.module';
 import { EmailsModule } from '../emails/emails.module';
 import { EmailVerificationModule } from '../email-verification/email-verification.module';
+import { MarketingModule } from '../marketing/marketing.module';
 import { GmailService } from './services/gmail.service';
 import { GmailController } from './controllers/gmail.controller';
 import { GmailScanProcessor } from './processors/gmail-scan.processor';
@@ -34,6 +35,7 @@ const gmailWorkerProviders = shouldRunWorkers()
     CustomersModule,
     EmailsModule,
     EmailVerificationModule,
+    MarketingModule,
     BullModule.registerQueue({
       name: 'gmail-scan',
     }),

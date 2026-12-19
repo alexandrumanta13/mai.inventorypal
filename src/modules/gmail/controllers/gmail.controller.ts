@@ -389,6 +389,8 @@ export class GmailController {
   async scanGmailFull(
     @Body()
     body: {
+      account?: string;
+      inboundOnly?: boolean;
       maxResults?: number;
       daysBack?: number;
       afterDate?: string;
@@ -396,12 +398,12 @@ export class GmailController {
       autoUpdate?: boolean;
     } = {},
   ) {
-    const status = this.gmailService.getOAuthStatus();
+    const status = this.gmailService.getOAuthStatus(body.account);
 
     if (!status.configured || !status.hasRefreshToken) {
       return {
         error: 'Gmail API is not configured',
-        message: 'Please configure OAuth2 credentials first. Use /api/gmail/auth-url to get started.',
+        message: 'Please configure OAuth2 or DWD credentials first.',
       };
     }
 
@@ -421,10 +423,12 @@ export class GmailController {
 
       const startTime = Date.now();
 
-      await this.scanControl.assertAllowed();
+      await this.scanControl.assertAllowed(body.account);
       this.scanProgressService.startScan(maxResults);
 
       const result = await this.gmailService.scanGmailSmart({
+        account: body.account,
+        inboundOnly: body.inboundOnly,
         maxResults,
         daysBack,
         afterDate,
@@ -461,8 +465,8 @@ export class GmailController {
    * Get statistics about Gmail-scanned emails
    */
   @Get('scan/control')
-  getScanControl() {
-    return this.scanControl.status();
+  getScanControl(@Query('account') account?: string) {
+    return this.scanControl.status(account);
   }
 
   @Get('scan/stats')
@@ -494,6 +498,8 @@ export class GmailController {
     @Body()
     body: {
       scanType: ScanType;
+      account?: string;
+      inboundOnly?: boolean;
       maxResults?: number;
       daysBack?: number;
       afterDate?: string;
@@ -501,12 +507,12 @@ export class GmailController {
       autoUpdate?: boolean;
     },
   ) {
-    const status = this.gmailService.getOAuthStatus();
+    const status = this.gmailService.getOAuthStatus(body.account);
 
     if (!status.configured || !status.hasRefreshToken) {
       return {
         error: 'Gmail API is not configured',
-        message: 'Please configure OAuth2 credentials first. Use /api/gmail/auth-url to get started.',
+        message: 'Please configure OAuth2 or DWD credentials first.',
       };
     }
 
@@ -531,6 +537,8 @@ export class GmailController {
         `${body.scanType}-scan`,
           {
             scanType: body.scanType,
+            account: body.account?.trim().toLowerCase() || undefined,
+            inboundOnly: body.inboundOnly,
             maxResults: body.maxResults, // undefined = scan all
             daysBack: body.daysBack ?? (body.scanType === 'smart' ? undefined : 90),
             afterDate: body.afterDate,

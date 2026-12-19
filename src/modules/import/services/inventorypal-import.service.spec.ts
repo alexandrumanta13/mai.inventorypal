@@ -431,4 +431,67 @@ describe('InventoryPalImportService recovery email selection', () => {
     });
     expect(webhookService.findActiveInventoryPalJob).not.toHaveBeenCalled();
   });
+
+  it('applies Support hard_bounce globally and unsubscribe per store', async () => {
+    const emailUpdate = jest.fn().mockResolvedValue(undefined);
+    const consentRecord = jest.fn().mockResolvedValue({ duplicate: false });
+    const createCandidateFromBounce = jest.fn().mockResolvedValue(null);
+    const ctx = {
+      isImportableEmail: service.isImportableEmail,
+      normalizeHost: service.normalizeHost,
+      normalizeDomainLabel: service.normalizeDomainLabel,
+      findLocalDomainBySource: service.findLocalDomainBySource,
+      domainRepository: {
+        find: jest.fn().mockResolvedValue([
+          { id: 3, domain_name: 'asternuturi-pucioasa.ro', display_name: 'Asternuturi Pucioasa' },
+        ]),
+      },
+      emailRepository: {
+        findOne: jest.fn().mockResolvedValue({ id: 77, email: 'client@gmail.com', verificationStatus: 'valid' }),
+        update: emailUpdate,
+        create: jest.fn((v) => v),
+        save: jest.fn(async (v) => ({ id: 78, ...v })),
+      },
+      marketingConsentService: { record: consentRecord },
+      bounceRecoveryService: { createCandidateFromBounce },
+      logger: { warn: jest.fn() },
+    };
+
+    const bounceRes = await service.ingestSupportSignal.call(ctx, {
+      signalType: 'hard_bounce',
+      email: 'Client@gmail.com',
+      sourceEventId: 'gmail-bounce:office@asternuturi-pucioasa.ro:msg-1',
+      mailboxEmail: 'office@asternuturi-pucioasa.ro',
+      reason: '550 5.1.1 The email account does not exist',
+    });
+    expect(bounceRes).toMatchObject({ accepted: true, skipped: false, scope: 'global', domainId: 3 });
+    expect(emailUpdate).toHaveBeenCalledWith(77, expect.objectContaining({
+      sendEligibility: 'do_not_send',
+      doNotSendReason: 'support_transactional_hard_bounce',
+    }));
+    expect(createCandidateFromBounce).toHaveBeenCalled();
+
+    emailUpdate.mockClear();
+    const unsubRes = await service.ingestSupportSignal.call(ctx, {
+      signalType: 'unsubscribe',
+      email: 'Client@gmail.com',
+      sourceEventId: 'support-ticket-SUP-9001-unsub',
+      authorizedDomainId: 8,
+      ticketReference: 'SUP-9001',
+    });
+    expect(unsubRes).toMatchObject({
+      accepted: true,
+      skipped: false,
+      scope: 'store',
+      shopDomain: 'asternuturi-pucioasa.ro',
+      domainId: 3,
+    });
+    expect(emailUpdate).not.toHaveBeenCalled();
+    expect(consentRecord).toHaveBeenCalledWith(expect.objectContaining({
+      email: 'client@gmail.com',
+      action: MarketingConsentAction.UNSUBSCRIBED,
+      shopDomain: 'asternuturi-pucioasa.ro',
+      domainId: 3,
+    }), expect.any(String));
+  });
 });

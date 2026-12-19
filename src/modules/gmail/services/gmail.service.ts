@@ -1,5 +1,5 @@
 import { GmailScanControl, GmailScanPaused } from './gmail-scan-control.service';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Not, MoreThan, IsNull } from 'typeorm';
 import { google } from 'googleapis';
@@ -14,6 +14,16 @@ import { PaymentMethod } from '../../customers/entities/customer.entity';
 import { FilterValidator } from '../../email-verification/validators/filter.validator';
 import { SendEligibilityService } from '../../emails/services/send-eligibility.service';
 import { BounceRecoveryService } from '../../email-verification/services/bounce-recovery.service';
+import { MarketingConsentService } from '../../marketing/services/marketing-consent.service';
+import {
+  MarketingConsentAction,
+  MarketingConsentSource,
+} from '../../marketing/entities/marketing-consent-event.entity';
+import {
+  createMailPalGmailAuth,
+  loadMailPalGmailMailboxes,
+  resolveMailPalGmailMailbox,
+} from './gmail-mailbox-config';
 
 export interface GmailRequestCounts {
   listRequests?: number;
@@ -113,6 +123,8 @@ export interface GmailPageCheckpoint {
 }
 
 interface SmartGmailScanOptions {
+  account?: string;
+  inboundOnly?: boolean;
   maxResults?: number;
   daysBack?: number;
   afterDate?: string;
@@ -338,8 +350,14 @@ export class GmailService {
     // If TO contains our business email, we RECEIVED this marketing email → SKIP IT
     const ourBusinessEmails = [
       'office@fabricadeasternuturi.ro',
+      'suport@fabricadeasternuturi.ro',
       'alex@fabricadeasternuturi.ro',
-      // Add more business emails if needed
+      'office@fabrica-pucioasa.ro',
+      'suport@fabrica-pucioasa.ro',
+      'office@asternuturi-pucioasa.ro',
+      'suport@asternuturi-pucioasa.ro',
+      'office@depozituldeasternuturi.ro',
+      'suport@depozituldeasternuturi.ro',
     ];
 
     for (const ourEmail of ourBusinessEmails) {
@@ -451,11 +469,22 @@ export class GmailService {
     return String(Math.floor(date.getTime() / 1000));
   }
 
+  private isOwnStoreEmail(email?: string | null): boolean {
+    if (!email) return false;
+    return /@(fabricadeasternuturi|fabrica-pucioasa|asternuturi-pucioasa|depozituldeasternuturi)\.ro$/i.test(
+      email.trim(),
+    );
+  }
+
   private buildSmartScanQuery(options: SmartGmailScanOptions = {}): string {
     const queryParts = ['in:anywhere'];
 
     if (!options.includeSpamTrash) {
       queryParts.push('-in:trash', '-in:spam');
+    }
+
+    if (options.inboundOnly) {
+      queryParts.push('-from:me', '-category:promotions', '-category:social');
     }
 
     if (options.afterDate) {
@@ -555,13 +584,28 @@ export class GmailService {
     private readonly sendEligibilityService: SendEligibilityService,
     private readonly bounceRecoveryService: BounceRecoveryService,
     private readonly scanControl: GmailScanControl,
+    @Optional()
+    private readonly marketingConsentService?: MarketingConsentService,
   ) {
     this.initializeOAuth2();
   }
 
-  private guardedGmail(counts: GmailRequestCounts = {}) {
+  private resolveAuthClient(explicitAccount?: string): any {
+    const account = explicitAccount || this.scanControl?.currentAccount?.();
+    try {
+      const mailbox = (account || process.env.GMAIL_MAILBOXES_JSON)
+        ? resolveMailPalGmailMailbox(account)
+        : null;
+      if (mailbox) return createMailPalGmailAuth(mailbox);
+    } catch {
+      // Fallback to default OAuth2 client
+    }
+    return this.oauth2Client;
+  }
+
+  private guardedGmail(counts: GmailRequestCounts = {}, explicitAccount?: string) {
     const attempt = (kind: string) => () => { counts[kind] = (counts[kind] || 0) + 1; };
-    const gmail = google.gmail({ version: 'v1', auth: this.oauth2Client });
+    const gmail = google.gmail({ version: 'v1', auth: this.resolveAuthClient(explicitAccount) });
     const messages = gmail.users.messages;
     const list = messages.list.bind(messages);
     const get = messages.get.bind(messages);
@@ -783,7 +827,7 @@ export class GmailService {
       return null;
     }
 
-    if (/@fabricadeasternuturi\.ro$/i.test(email)) {
+    if (this.isOwnStoreEmail(email)) {
       return null;
     }
 
@@ -867,7 +911,7 @@ export class GmailService {
    * full body only for messages that can update the database.
    */
   scanGmailSmart(options: Parameters<GmailService['scanGmailSmartImpl']>[0] = {} as any): ReturnType<GmailService['scanGmailSmartImpl']> {
-    return this.scanControl.run(() => this.scanControl.withCheckpoint('smart', options, resumed => this.scanGmailSmartImpl(resumed)));
+    return this.scanControl.run(() => this.scanControl.withCheckpoint('smart', options, resumed => this.scanGmailSmartImpl(resumed)), options?.account);
   }
 
   private async scanGmailSmartImpl(options: SmartGmailScanOptions = {}): Promise<SmartGmailScanResult> {
@@ -1148,6 +1192,7 @@ export class GmailService {
               const wasCreated = await this.markEmailAsUnsubscribed(fromEmail, {
                 ...parsedName,
                 gmailMessageDate: messageDate,
+                messageId: message.id,
               });
               wasCreated ? result.created++ : result.updated++;
             }
@@ -1203,8 +1248,8 @@ export class GmailService {
   /**
    * Scan Gmail inbox for unsubscribe requests and bounced emails
    */
-  scanGmailForUnsubscribes(options: Parameters<GmailService['scanGmailForUnsubscribesImpl']>[0] = {} as any): ReturnType<GmailService['scanGmailForUnsubscribesImpl']> {
-    return this.scanControl.run(() => this.scanControl.withCheckpoint('unsubscribe', options, resumed => this.scanGmailForUnsubscribesImpl(resumed)));
+  scanGmailForUnsubscribes(options: Parameters<GmailService['scanGmailForUnsubscribesImpl']>[0] & { account?: string } = {} as any): ReturnType<GmailService['scanGmailForUnsubscribesImpl']> {
+    return this.scanControl.run(() => this.scanControl.withCheckpoint('unsubscribe', options, resumed => this.scanGmailForUnsubscribesImpl(resumed)), options?.account);
   }
 
   private async scanGmailForUnsubscribesImpl(
@@ -1540,16 +1585,65 @@ export class GmailService {
       lastName?: string;
       fullName?: string;
       gmailMessageDate?: Date;
+      messageId?: string;
     },
   ): Promise<boolean> {
     try {
+      const normalizedEmail = emailAddress.trim().toLowerCase();
+      if (this.isOwnStoreEmail(normalizedEmail)) {
+        return false;
+      }
+
       const email = await this.emailRepository.findOne({
-        where: { email: emailAddress },
+        where: { email: normalizedEmail },
       });
 
       if (this.isQualityGateTestEmail(email)) {
-        this.logger.warn(`Skipped unsubscribe update for ${emailAddress}: manually marked as test/ignored`);
+        this.logger.warn(`Skipped unsubscribe update for ${normalizedEmail}: manually marked as test/ignored`);
         return false;
+      }
+
+      const currentAccount = this.scanControl?.currentAccount?.();
+      const mailbox = (currentAccount || process.env.GMAIL_MAILBOXES_JSON)
+        ? resolveMailPalGmailMailbox(currentAccount)
+        : null;
+
+      if (this.marketingConsentService && mailbox?.shopDomain) {
+        const metaFields: any = { lastGmailScanDate: new Date() };
+        if (gmailData?.firstName) metaFields.firstName = this.normalizeOptionalString(gmailData.firstName, 100);
+        if (gmailData?.lastName) metaFields.lastName = this.normalizeOptionalString(gmailData.lastName, 100);
+        if (gmailData?.fullName) metaFields.fullName = this.normalizeOptionalString(gmailData.fullName, 255);
+        if (gmailData?.gmailMessageDate) metaFields.gmailMessageDate = gmailData.gmailMessageDate;
+
+        let created = false;
+        if (email) {
+          await this.emailRepository.update(email.id, metaFields);
+        } else {
+          await this.emailRepository.save({
+            email: normalizedEmail,
+            emailDomain: normalizedEmail.split('@')[1] || null,
+            acquisitionSource: 'gmail_unsubscribe_suppression',
+            qualityScore: 0,
+            ...metaFields,
+          });
+          created = true;
+        }
+
+        await this.marketingConsentService.record(
+          {
+            email: normalizedEmail,
+            action: MarketingConsentAction.UNSUBSCRIBED,
+            source: MarketingConsentSource.ACCOUNT,
+            sourceEventId: `gmail-scan:${mailbox.email}:${gmailData?.messageId || normalizedEmail}`,
+            shopDomain: mailbox.shopDomain,
+            domainId: mailbox.domainId,
+            occurredAt: (gmailData?.gmailMessageDate || new Date()).toISOString(),
+            metadata: { mailboxEmail: mailbox.email, transport: 'gmail_historical_scan' },
+          },
+          `gmail-scan:${mailbox.email}`,
+        );
+        this.logger.log(`Recorded per-store UNSUBSCRIBED for ${normalizedEmail} on ${mailbox.shopDomain}`);
+        return created;
       }
 
       const updateData: any = {
@@ -1603,6 +1697,9 @@ export class GmailService {
     },
   ): Promise<boolean> {
     try {
+      if (this.isOwnStoreEmail(emailAddress)) {
+        return false;
+      }
       const email = await this.emailRepository.findOne({
         where: { email: emailAddress },
       });
@@ -1679,8 +1776,8 @@ export class GmailService {
   /**
    * Scan Gmail inbox for order/purchase confirmation emails
    */
-  scanGmailForOrders(options: Parameters<GmailService['scanGmailForOrdersImpl']>[0] = {} as any): ReturnType<GmailService['scanGmailForOrdersImpl']> {
-    return this.scanControl.run(() => this.scanControl.withCheckpoint('orders', options, resumed => this.scanGmailForOrdersImpl(resumed)));
+  scanGmailForOrders(options: Parameters<GmailService['scanGmailForOrdersImpl']>[0] & { account?: string } = {} as any): ReturnType<GmailService['scanGmailForOrdersImpl']> {
+    return this.scanControl.run(() => this.scanControl.withCheckpoint('orders', options, resumed => this.scanGmailForOrdersImpl(resumed)), options?.account);
   }
 
   private async scanGmailForOrdersImpl(
@@ -1925,8 +2022,8 @@ export class GmailService {
   /**
    * Scan Gmail inbox for abusive/offensive emails
    */
-  scanGmailForAbuse(options: Parameters<GmailService['scanGmailForAbuseImpl']>[0] = {} as any): ReturnType<GmailService['scanGmailForAbuseImpl']> {
-    return this.scanControl.run(() => this.scanControl.withCheckpoint('abuse', options, resumed => this.scanGmailForAbuseImpl(resumed)));
+  scanGmailForAbuse(options: Parameters<GmailService['scanGmailForAbuseImpl']>[0] & { account?: string } = {} as any): ReturnType<GmailService['scanGmailForAbuseImpl']> {
+    return this.scanControl.run(() => this.scanControl.withCheckpoint('abuse', options, resumed => this.scanGmailForAbuseImpl(resumed)), options?.account);
   }
 
   private async scanGmailForAbuseImpl(
@@ -2404,6 +2501,9 @@ export class GmailService {
     },
   ): Promise<boolean> {
     try {
+      if (this.isOwnStoreEmail(emailAddress)) {
+        return false;
+      }
       const email = await this.emailRepository.findOne({
         where: { email: emailAddress },
       });
@@ -2655,10 +2755,34 @@ export class GmailService {
   /**
    * Get OAuth2 status
    */
-  getOAuthStatus(): {
+  getOAuthStatus(account?: string): {
     configured: boolean;
     hasRefreshToken: boolean;
+    mailboxes?: Array<{
+      email: string;
+      domainId: number | null;
+      shopDomain: string | null;
+      authMode: 'oauth' | 'dwd';
+    }>;
   } {
+    try {
+      if (process.env.GMAIL_MAILBOXES_JSON) {
+        const mailboxes = loadMailPalGmailMailboxes();
+        const selected = account ? resolveMailPalGmailMailbox(account) : mailboxes[0];
+        return {
+          configured: Boolean(selected),
+          hasRefreshToken: Boolean(selected),
+          mailboxes: mailboxes.map((m) => ({
+            email: m.email,
+            domainId: m.domainId || null,
+            shopDomain: m.shopDomain || null,
+            authMode: m.dwd ? 'dwd' : 'oauth',
+          })),
+        };
+      }
+    } catch {
+      // Fall back to single-mailbox status
+    }
     return {
       configured: !!(process.env.GMAIL_CLIENT_ID && process.env.GMAIL_CLIENT_SECRET),
       hasRefreshToken: !!process.env.GMAIL_REFRESH_TOKEN,

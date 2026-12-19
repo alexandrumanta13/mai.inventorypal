@@ -209,6 +209,37 @@ export class ImportController {
   }
 
   /**
+   * Real-time negative signal hook from SuppliKit Support (transactional hard bounces, unsubscribes, abuse).
+   * POST /api/imports/inventorypal/support-signal
+   */
+  @Public()
+  @Post('inventorypal/support-signal')
+  @HttpCode(200)
+  async receiveSupportSignal(
+    @Headers('x-inventorypal-webhook-secret') webhookSecret?: string,
+    @Body() payload?: Record<string, unknown>,
+  ) {
+    this.verifyInventoryPalWebhookSecret(webhookSecret);
+    const result = await this.inventoryPalImportService.ingestSupportSignal({
+      signalType: String(payload?.signalType || '') as 'hard_bounce' | 'unsubscribe' | 'abuse',
+      email: String(payload?.email || ''),
+      sourceEventId: String(payload?.sourceEventId || ''),
+      authorizedDomainId: payload?.authorizedDomainId ? Number(payload.authorizedDomainId) : undefined,
+      storeUrl: typeof payload?.storeUrl === 'string' ? payload.storeUrl : undefined,
+      storeName: typeof payload?.storeName === 'string' ? payload.storeName : undefined,
+      mailboxEmail: typeof payload?.mailboxEmail === 'string' ? payload.mailboxEmail : undefined,
+      reason: typeof payload?.reason === 'string' ? payload.reason : undefined,
+      occurredAt: typeof payload?.occurredAt === 'string' ? payload.occurredAt : undefined,
+      ticketReference: typeof payload?.ticketReference === 'string' ? payload.ticketReference : undefined,
+      actorEmail: typeof payload?.actorEmail === 'string' ? payload.actorEmail : undefined,
+    });
+    return {
+      success: true,
+      ...result,
+    };
+  }
+
+  /**
    * Get import job status
    * GET /api/imports/jobs/:id
    */
