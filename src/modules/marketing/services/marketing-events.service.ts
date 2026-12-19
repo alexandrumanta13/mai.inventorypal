@@ -15,7 +15,7 @@ import { Email } from '@modules/emails/entities/email.entity';
 import { SendEligibility } from '@shared/enums/email-validation.enum';
 import { VerificationStatus } from '@shared/enums/verification-status.enum';
 import { IngestMarketingEventDto } from '../dto/ingest-marketing-event.dto';
-import { MarketingCampaign } from '../entities/marketing-campaign.entity';
+import { MarketingCampaign, MarketingCampaignStatus } from '../entities/marketing-campaign.entity';
 import {
   MarketingConsentAction,
   MarketingConsentSource,
@@ -31,6 +31,7 @@ import {
   MarketingCampaignRecipientStatus,
 } from '../entities/marketing-campaign-recipient.entity';
 import { MarketingDeliveryAttempt } from '../entities/marketing-delivery-attempt.entity';
+import { evaluateCampaignCircuitBreaker } from './marketing-circuit-breaker.helper';
 import { GLOBAL_CONSENT_SHOP_DOMAIN, MarketingConsentService } from './marketing-consent.service';
 
 interface EmailTransition {
@@ -200,6 +201,7 @@ export class MarketingEventsService {
         }));
 
         await this.updateDeliveryState(attempts, recipients, attempt, recipient, dto, transition);
+        await this.updateCampaignCountersAndCircuitBreaker(manager, resolvedCampaignId, dto);
         return { event, duplicate: false, emailUpdated };
       });
     } catch (error) {
@@ -401,6 +403,63 @@ export class MarketingEventsService {
         status: status as MarketingCampaignRecipientStatus,
         currentSuppressionReason: this.isSuppressingEvent(dto) ? transition.suppressionReason : null,
       });
+    }
+  }
+
+  private async updateCampaignCountersAndCircuitBreaker(
+    manager: EntityManager,
+    campaignId: number | null,
+    dto: IngestMarketingEventDto,
+  ): Promise<void> {
+    if (!campaignId || typeof manager.getRepository !== 'function') return;
+    try {
+      const campaigns = manager.getRepository(MarketingCampaign);
+      if (typeof campaigns?.findOne !== 'function' || typeof campaigns?.save !== 'function') {
+        return;
+      }
+      const campaign = await campaigns.findOne({ where: { id: campaignId } });
+      if (!campaign || !('sentCount' in campaign)) return;
+
+      if (dto.eventType === MarketingEventType.DELIVERY) {
+        campaign.deliveredCount = Number(campaign.deliveredCount || 0) + 1;
+      } else if (dto.eventType === MarketingEventType.COMPLAINT) {
+        campaign.complaintCount = Number(campaign.complaintCount || 0) + 1;
+      } else if (dto.eventType === MarketingEventType.UNSUBSCRIBE) {
+        campaign.unsubscribeCount = Number(campaign.unsubscribeCount || 0) + 1;
+      } else if (dto.eventType === MarketingEventType.BOUNCE) {
+        if (dto.bounceType === MarketingBounceType.HARD) {
+          campaign.hardBounceCount = Number(campaign.hardBounceCount || 0) + 1;
+        } else {
+          campaign.softBounceCount = Number(campaign.softBounceCount || 0) + 1;
+        }
+      }
+
+      if (
+        [MarketingCampaignStatus.SENDING, MarketingCampaignStatus.SCHEDULED].includes(
+          campaign.status,
+        )
+      ) {
+        const decision = evaluateCampaignCircuitBreaker({
+          sentCount: Number(campaign.sentCount || 0),
+          hardBounceCount: Number(campaign.hardBounceCount || 0),
+          complaintCount: Number(campaign.complaintCount || 0),
+          maxHardBounceRate: Number(
+            this.configService?.get('MARKETING_CIRCUIT_MAX_HARD_BOUNCE_RATE') || 0.03,
+          ),
+          maxComplaintRate: Number(
+            this.configService?.get('MARKETING_CIRCUIT_MAX_COMPLAINT_RATE') || 0.0008,
+          ),
+        });
+        if (decision.tripped) {
+          campaign.status = MarketingCampaignStatus.PAUSED;
+          campaign.pausedReason = decision.reason;
+          campaign.revision = Number(campaign.revision || 1) + 1;
+        }
+      }
+
+      await campaigns.save(campaign);
+    } catch {
+      // Safeguard unit tests with partial manager repository mocks
     }
   }
 

@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Optional,
   Param,
   ParseIntPipe,
   Patch,
@@ -11,12 +12,24 @@ import {
 } from '@nestjs/common';
 import { CreateMarketingCampaignDto } from '../dto/create-marketing-campaign.dto';
 import { MarketingAudienceFilterDto } from '../dto/marketing-audience-filter.dto';
+import {
+  ProcessCampaignBatchDto,
+  ScheduleMarketingCampaignDto,
+} from '../dto/marketing-delivery.dto';
 import { UpdateMarketingCampaignDto } from '../dto/update-marketing-campaign.dto';
+import { MarketingAnalyticsService } from '../services/marketing-analytics.service';
 import { MarketingCampaignsService } from '../services/marketing-campaigns.service';
+import { MarketingDeliveryService } from '../services/marketing-delivery.service';
 
 @Controller('marketing/campaigns')
 export class MarketingCampaignsController {
-  constructor(private readonly campaignsService: MarketingCampaignsService) {}
+  constructor(
+    private readonly campaignsService: MarketingCampaignsService,
+    @Optional()
+    private readonly deliveryService?: MarketingDeliveryService,
+    @Optional()
+    private readonly analyticsService?: MarketingAnalyticsService,
+  ) {}
 
   @Get()
   findAll() {
@@ -71,5 +84,36 @@ export class MarketingCampaignsController {
   @Post(':id/dry-run')
   dryRun(@Param('id', ParseIntPipe) id: number) {
     return this.campaignsService.dryRun(id);
+  }
+
+  @Get(':id/results')
+  results(@Param('id', ParseIntPipe) id: number) {
+    return this.analyticsService!.getCampaignResults(id);
+  }
+
+  @Post(':id/schedule')
+  schedule(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ScheduleMarketingCampaignDto,
+  ) {
+    return this.deliveryService!.scheduleCampaign(id, dto);
+  }
+
+  @Post(':id/pause')
+  pause(@Param('id', ParseIntPipe) id: number) {
+    return this.deliveryService!.pauseCampaign(id);
+  }
+
+  @Post(':id/cancel')
+  cancel(@Param('id', ParseIntPipe) id: number) {
+    return this.deliveryService!.cancelCampaign(id);
+  }
+
+  @Post(':id/process-batch')
+  processBatch(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ProcessCampaignBatchDto,
+  ) {
+    return this.deliveryService!.processNextBatch(id, dto);
   }
 }

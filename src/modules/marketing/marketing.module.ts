@@ -3,7 +3,10 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { MarketingTemplatesController } from './controllers/marketing-templates.controller';
 import { MarketingAssetsController } from './controllers/marketing-assets.controller';
 import { MarketingCatalogController } from './controllers/marketing-catalog.controller';
+import { MarketingDeliveryController } from './controllers/marketing-delivery.controller';
+import { MarketingTrackingController } from './controllers/marketing-tracking.controller';
 import { MarketingAsset } from './entities/marketing-asset.entity';
+import { MarketingDomainWarmupState } from './entities/marketing-domain-warmup-state.entity';
 import { MarketingTestSend } from './entities/marketing-test-send.entity';
 import { MarketingTemplate } from './entities/marketing-template.entity';
 import { MarketingTemplateVersion } from './entities/marketing-template-version.entity';
@@ -21,8 +24,11 @@ import { MarketingCampaignRecipient } from './entities/marketing-campaign-recipi
 import { MarketingDeliveryAttempt } from './entities/marketing-delivery-attempt.entity';
 import { MarketingSegment } from './entities/marketing-segment.entity';
 import { MarketingSegmentMember } from './entities/marketing-segment-member.entity';
+import { MarketingAnalyticsService } from './services/marketing-analytics.service';
 import { MarketingCampaignsService } from './services/marketing-campaigns.service';
+import { MarketingDeliveryService } from './services/marketing-delivery.service';
 import { MarketingSegmentsService } from './services/marketing-segments.service';
+import { MarketingTrackingService } from './services/marketing-tracking.service';
 import { Email } from '@modules/emails/entities/email.entity';
 import { Domain } from '@modules/domains/entities/domain.entity';
 import { MarketingEventsController } from './controllers/marketing-events.controller';
@@ -59,6 +65,7 @@ import { MarketingShopConsentService } from './services/marketing-shop-consent.s
     MarketingConsentWebhookReceipt,
     MarketingCustomerRecoveryEvent,
     MarketingDeliveryAttempt,
+    MarketingDomainWarmupState,
     MarketingEvent,
     MarketingSegment,
     MarketingSegmentMember,
@@ -71,6 +78,8 @@ import { MarketingShopConsentService } from './services/marketing-shop-consent.s
     MarketingTemplatesController,
     MarketingAssetsController,
     MarketingCatalogController,
+    MarketingDeliveryController,
+    MarketingTrackingController,
     MarketingCampaignsController,
     MarketingSegmentsController,
     MarketingConsentController,
@@ -81,8 +90,11 @@ import { MarketingShopConsentService } from './services/marketing-shop-consent.s
     MarketingUnsubscribeController,
   ],
   providers: [
+    MarketingAnalyticsService,
     MarketingCampaignsService,
+    MarketingDeliveryService,
     MarketingSegmentsService,
+    MarketingTrackingService,
     MarketingConsentService,
     MarketingCustomerRecoveryService,
     MarketingShopConsentService,
@@ -108,6 +120,9 @@ import { MarketingShopConsentService } from './services/marketing-shop-consent.s
   exports: [
     MarketingTemplatesService,
     MarketingCampaignsService,
+    MarketingDeliveryService,
+    MarketingAnalyticsService,
+    MarketingTrackingService,
     MarketingSegmentsService,
     MarketingConsentService,
     MarketingCustomerRecoveryService,

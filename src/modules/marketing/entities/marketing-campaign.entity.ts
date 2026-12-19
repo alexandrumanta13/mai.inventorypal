@@ -14,6 +14,8 @@ import { MarketingTemplateVersion } from './marketing-template-version.entity';
 export enum MarketingCampaignStatus {
   DRAFT = 'draft',
   READY = 'ready',
+  SCHEDULED = 'scheduled',
+  SENDING = 'sending',
   PAUSED = 'paused',
   COMPLETED = 'completed',
   CANCELLED = 'cancelled',
@@ -83,6 +85,51 @@ export class MarketingCampaign {
 
   @Column({ type: 'int', unsigned: true, default: 0 })
   dryRunSuppressedCount: number;
+
+  @Column({ type: 'timestamp', nullable: true })
+  scheduledAt: Date | null;
+
+  @Column({ type: 'varchar', length: 60, default: 'Europe/Bucharest' })
+  scheduleTimezone: string;
+
+  @Column({ type: 'int', unsigned: true, default: 250 })
+  batchSize: number;
+
+  @Column({ type: 'int', unsigned: true, default: 60 })
+  batchIntervalSeconds: number;
+
+  @Column({ type: 'timestamp', nullable: true })
+  startedAt: Date | null;
+
+  @Column({ type: 'timestamp', nullable: true })
+  completedAt: Date | null;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  pausedReason: string | null;
+
+  @Column({ type: 'int', unsigned: true, default: 0 })
+  sentCount: number;
+
+  @Column({ type: 'int', unsigned: true, default: 0 })
+  deliveredCount: number;
+
+  @Column({ type: 'int', unsigned: true, default: 0 })
+  uniqueOpenCount: number;
+
+  @Column({ type: 'int', unsigned: true, default: 0 })
+  uniqueClickCount: number;
+
+  @Column({ type: 'int', unsigned: true, default: 0 })
+  hardBounceCount: number;
+
+  @Column({ type: 'int', unsigned: true, default: 0 })
+  softBounceCount: number;
+
+  @Column({ type: 'int', unsigned: true, default: 0 })
+  complaintCount: number;
+
+  @Column({ type: 'int', unsigned: true, default: 0 })
+  unsubscribeCount: number;
 
   @Column({ type: 'int', unsigned: true, default: 1 })
   revision: number;
