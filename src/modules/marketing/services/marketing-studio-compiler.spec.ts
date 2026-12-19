@@ -264,4 +264,52 @@ describe('Marketing Studio JSON -> MJML compiler, Brand Kits, Asset upload & Sto
       expect(compiled.html).toContain('Lenjerie Finet Model 4');
     }
   });
+
+  it('compiles urgency banner, 2x2 categories grid, and custom product badges into strict MJML', async () => {
+    const kit = getBrandKitByDomainId(1);
+    const doc = createStarterStudioDocument(kit, 'Weekend Sale');
+    const prodBlock = doc.blocks.find((b) => b.type === 'products')!;
+    if (prodBlock.type === 'products') {
+      prodBlock.items = [
+        {
+          sku: 'FBA-BEST-1',
+          title: 'Lenjerie Finet Catifelat',
+          imageUrl: 'https://fabricadeasternuturi.ro/wp-content/uploads/prod.png',
+          productUrl: 'https://fabricadeasternuturi.ro/magazin-asternuturi/finet/',
+          regularPrice: 399,
+          salePrice: 149,
+          discountPercent: 63,
+          customBadge: '🔥 Best Seller',
+        },
+      ];
+    }
+    doc.blocks.splice(1, 0, {
+      id: 'blk-urg',
+      type: 'urgency',
+      badge: '⏰ OFERTĂ LIMITATĂ',
+      headline: 'Expiră Duminică la 23:59',
+      subtext: 'Transport gratuit peste 299 lei',
+      tone: 'warm',
+    });
+    doc.blocks.splice(3, 0, {
+      id: 'blk-cats',
+      type: 'categories',
+      sectionTitle: 'Explorează pe categorii',
+      items: [
+        { label: 'Lenjerii Finet', subtitle: '6 piese', url: kit.shopUrl },
+        { label: 'Bumbac Satinat', subtitle: 'Premium', url: kit.shopUrl },
+      ],
+    });
+
+    const mjml = compileStudioDocumentToMjml(doc, kit);
+    expect(mjml).toContain('🔥 Best Seller');
+    expect(mjml).toContain('Expiră Duminică la 23:59');
+    expect(mjml).toContain('Lenjerii Finet →');
+
+    const compiled = await templatesService.compile(
+      contentService.render(mjml, {}, kit.domainId),
+    );
+    expect(compiled.errors).toEqual([]);
+    expect(compiled.html).toContain('Best Seller');
+  });
 });

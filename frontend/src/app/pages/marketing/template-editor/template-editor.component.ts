@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import {
   Component,
   ElementRef,
+  HostListener,
   OnDestroy,
   OnInit,
   ViewChild,
@@ -23,6 +24,7 @@ import {
 } from '../../../services/marketing-templates.service';
 import {
   buildCanonicalStoreProductUrl,
+  buildPresetStudioDocument,
   catalogProductToStudioItem,
   compileStudioDocumentToMjml,
   createBlockOfType,
@@ -32,20 +34,33 @@ import {
   isStudioDocument,
   nextBlockId,
   slugifyUtm,
+  STUDIO_PRESETS,
   StudioBlock,
   StudioBlockType,
   StudioDocument,
+  StudioPresetId,
+  StudioProductItem,
   StudioProductsBlock,
 } from './studio-compiler.model';
+import { EmojiPickerDialogComponent } from './emoji-picker-dialog.component';
+import { InboxEnvelopeComponent } from './inbox-envelope.component';
 
 @Component({
   selector: 'app-template-editor',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [
+    CommonModule,
+    FormsModule,
+    RouterLink,
+    InboxEnvelopeComponent,
+    EmojiPickerDialogComponent,
+  ],
   templateUrl: './template-editor.component.html',
   styleUrl: './template-editor.component.scss',
 })
 export class TemplateEditorComponent implements OnInit, OnDestroy {
+  @ViewChild('inboxEnvelope') inboxEnvelopeRef?: InboxEnvelopeComponent;
+  @ViewChild('emojiDialog') emojiDialogRef?: EmojiPickerDialogComponent;
   @ViewChild('productDialog') productDialogRef?: ElementRef<HTMLDialogElement>;
   @ViewChild('assetDialog') assetDialogRef?: ElementRef<HTMLDialogElement>;
   @ViewChild('cloneDialog') cloneDialogRef?: ElementRef<HTMLDialogElement>;
@@ -54,13 +69,17 @@ export class TemplateEditorComponent implements OnInit, OnDestroy {
   readonly blockPalette: ReadonlyArray<{ type: StudioBlockType; label: string; hint: string }> = [
     { type: 'hero', label: '+ Hero Banner', hint: 'Imagine + titlu + buton' },
     { type: 'products', label: '+ Produse SuppliKit', hint: 'Grilă 1–3 col. cu stoc live' },
-    { type: 'text', label: '+ Text & Salut', hint: 'Paragraf personalizat' },
+    { type: 'urgency', label: '+ Urgență & Transport', hint: 'Expirare ofertă / livrare' },
+    { type: 'categories', label: '+ Categorii 2×2', hint: '4 butoane rapide magazin' },
     { type: 'coupon', label: '+ Cod Reducere', hint: 'Voucher cu cod & CTA' },
+    { type: 'text', label: '+ Text & Salut', hint: 'Paragraf personalizat' },
     { type: 'benefits', label: '+ Beneficii (3 col)', hint: 'Încredere & livrare' },
     { type: 'spacer', label: '+ Spațiator / Linie', hint: 'Delimitare vizuală' },
     { type: 'header', label: '+ Antet Magazin', hint: 'Logo + bară anunț' },
     { type: 'footer', label: '+ Subsol Legal', hint: 'Contact + dezabonare' },
   ];
+
+  readonly presets = STUDIO_PRESETS;
 
   template: MarketingTemplate | null = null;
   studioDoc: StudioDocument | null = null;
@@ -69,7 +88,25 @@ export class TemplateEditorComponent implements OnInit, OnDestroy {
 
   editorView: 'studio' | 'preview' | 'mjml' = 'studio';
   viewportMode: 'desktop' | 'mobile' = 'desktop';
+  darkModePreview = false;
   selectedBlockId: string | null = null;
+  editingProductSku: string | null = null;
+
+  // Emoji picker routing
+  emojiTargetLabel = 'Titlu email (Subiect)';
+  private emojiTarget:
+    | { kind: 'subject' | 'preheader' }
+    | { kind: 'block'; block: Record<string, any>; field: string } = { kind: 'subject' };
+
+  // Undo / Redo & Drag-and-Drop
+  undoStack: string[] = [];
+  redoStack: string[] = [];
+  private historyTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastCommittedSnapshot = '';
+  private isRestoringHistory = false;
+  dragBlockIdx: number | null = null;
+  dragOverBlockIdx: number | null = null;
+  dragProdIdx: number | null = null;
 
   loading = true;
   saving = false;
@@ -170,6 +207,21 @@ export class TemplateEditorComponent implements OnInit, OnDestroy {
     if (this.autosaveTimer) clearTimeout(this.autosaveTimer);
     if (this.productSearchTimer) clearTimeout(this.productSearchTimer);
     if (this.previewRefreshTimer) clearTimeout(this.previewRefreshTimer);
+    if (this.historyTimer) clearTimeout(this.historyTimer);
+  }
+
+  @HostListener('window:keydown', ['$event'])
+  onGlobalKeydown(event: KeyboardEvent): void {
+    const isMod = event.metaKey || event.ctrlKey;
+    if (!isMod || event.key.toLowerCase() !== 'z') return;
+    const tag = (event.target as HTMLElement | null)?.tagName?.toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    event.preventDefault();
+    if (event.shiftKey) {
+      this.redo();
+    } else {
+      this.undo();
+    }
   }
 
   get currentBrandKit(): StoreBrandKit {
@@ -234,12 +286,221 @@ export class TemplateEditorComponent implements OnInit, OnDestroy {
     this.markDirty();
   }
 
+  setUrgencyTone(
+    block: { id: string; tone: 'warm' | 'brand' },
+    tone: 'warm' | 'brand',
+  ): void {
+    block.tone = tone;
+    if (this.studioDoc) {
+      const target = this.studioDoc.blocks.find((b) => b.id === block.id);
+      if (target && target.type === 'urgency') {
+        target.tone = tone;
+      }
+    }
+    this.markDirty();
+  }
+
+  toggleEditProduct(sku: string): void {
+    this.editingProductSku = this.editingProductSku === sku ? null : sku;
+  }
+
+  applyQuickBadge(prod: StudioProductItem, badge: string): void {
+    prod.customBadge = prod.customBadge === badge ? '' : badge;
+    this.markDirty();
+  }
+
+  applyPreset(presetId: StudioPresetId): void {
+    if (!this.template) return;
+    const preset = this.presets.find((p) => p.id === presetId);
+    if (!preset) return;
+    const existingProducts: StudioProductItem[] = [];
+    if (this.studioDoc) {
+      for (const b of this.studioDoc.blocks) {
+        if (b.type === 'products') {
+          for (const item of b.items) {
+            if (!existingProducts.some((x) => x.sku === item.sku)) {
+              existingProducts.push(item);
+            }
+          }
+        }
+      }
+    }
+    this.commitImmediateHistory();
+    this.studioDoc = buildPresetStudioDocument(presetId, this.currentBrandKit, existingProducts);
+    this.template.subject = preset.suggestedSubject;
+    this.template.preheader = preset.suggestedPreheader;
+    this.selectedBlockId = this.studioDoc.blocks[1]?.id || this.studioDoc.blocks[0]?.id || null;
+    this.editorView = 'studio';
+    this.markDirty();
+    this.message = `Structura „${preset.label}” a fost aplicată (produsele tale au fost păstrate).`;
+  }
+
+  // Emoji Picker integration
+  openEmojiForEnvelope(field: 'subject' | 'preheader'): void {
+    this.emojiTarget = { kind: field };
+    this.emojiTargetLabel =
+      field === 'subject'
+        ? 'Titlul emailului (Subiect)'
+        : 'Textul gri de lângă titlu (Previzualizare)';
+    this.emojiDialogRef?.open();
+  }
+
+  openEmojiForBlock(block: Record<string, any>, field: string, label: string): void {
+    this.emojiTarget = { kind: 'block', block, field };
+    this.emojiTargetLabel = label;
+    this.emojiDialogRef?.open();
+  }
+
+  onEmojiSelected(emoji: string): void {
+    const target = this.emojiTarget;
+    if (target.kind !== 'block') {
+      this.inboxEnvelopeRef?.insertAtCursor(target.kind, emoji);
+      return;
+    }
+    const { block, field } = target;
+    const cur = String(block[field] || '');
+    block[field] = cur ? `${cur} ${emoji}` : emoji;
+    this.markDirty();
+  }
+
+  onEnvelopeSubjectChange(next: string): void {
+    if (!this.template) return;
+    this.template.subject = next;
+    this.markDirty();
+  }
+
+  onEnvelopePreheaderChange(next: string): void {
+    if (!this.template) return;
+    this.template.preheader = next;
+    this.markDirty();
+  }
+
+  // Undo / Redo
+  undo(): void {
+    if (!this.undoStack.length || !this.template) return;
+    const current = this.serializeHistorySnapshot();
+    const prev = this.undoStack.pop()!;
+    this.redoStack.push(current);
+    this.restoreHistorySnapshot(prev);
+  }
+
+  redo(): void {
+    if (!this.redoStack.length || !this.template) return;
+    const current = this.serializeHistorySnapshot();
+    const next = this.redoStack.pop()!;
+    this.undoStack.push(current);
+    this.restoreHistorySnapshot(next);
+  }
+
+  private serializeHistorySnapshot(): string {
+    return JSON.stringify({
+      subject: this.template?.subject || '',
+      preheader: this.template?.preheader || '',
+      studioDoc: this.studioDoc,
+    });
+  }
+
+  private commitImmediateHistory(): void {
+    if (!this.lastCommittedSnapshot) return;
+    this.undoStack.push(this.lastCommittedSnapshot);
+    if (this.undoStack.length > 30) this.undoStack.shift();
+    this.redoStack = [];
+    this.lastCommittedSnapshot = this.serializeHistorySnapshot();
+  }
+
+  private queueHistorySnapshot(): void {
+    if (this.isRestoringHistory) return;
+    if (this.historyTimer) clearTimeout(this.historyTimer);
+    this.historyTimer = setTimeout(() => {
+      this.historyTimer = null;
+      const snap = this.serializeHistorySnapshot();
+      if (snap !== this.lastCommittedSnapshot) {
+        if (this.lastCommittedSnapshot) {
+          this.undoStack.push(this.lastCommittedSnapshot);
+          if (this.undoStack.length > 30) this.undoStack.shift();
+        }
+        this.redoStack = [];
+        this.lastCommittedSnapshot = snap;
+      }
+    }, 380);
+  }
+
+  private restoreHistorySnapshot(raw: string): void {
+    if (!this.template) return;
+    try {
+      this.isRestoringHistory = true;
+      const parsed = JSON.parse(raw);
+      this.template.subject = parsed.subject ?? this.template.subject;
+      this.template.preheader = parsed.preheader ?? this.template.preheader;
+      this.studioDoc = parsed.studioDoc ?? null;
+      this.lastCommittedSnapshot = raw;
+      this.markDirty();
+    } finally {
+      this.isRestoringHistory = false;
+    }
+  }
+
+  // Drag & Drop reordering for blocks and products
+  onBlockDragStart(idx: number, event: DragEvent): void {
+    this.dragBlockIdx = idx;
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', String(idx));
+    }
+  }
+
+  onBlockDragOver(idx: number, event: DragEvent): void {
+    if (this.dragBlockIdx === null) return;
+    event.preventDefault();
+    this.dragOverBlockIdx = idx;
+  }
+
+  onBlockDrop(targetIdx: number, event: DragEvent): void {
+    event.preventDefault();
+    if (!this.studioDoc || this.dragBlockIdx === null || this.dragBlockIdx === targetIdx) {
+      this.onBlockDragEnd();
+      return;
+    }
+    const [moved] = this.studioDoc.blocks.splice(this.dragBlockIdx, 1);
+    this.studioDoc.blocks.splice(targetIdx, 0, moved);
+    this.selectedBlockId = moved.id;
+    this.onBlockDragEnd();
+    this.markDirty();
+  }
+
+  onBlockDragEnd(): void {
+    this.dragBlockIdx = null;
+    this.dragOverBlockIdx = null;
+  }
+
+  onProdDragStart(idx: number): void {
+    this.dragProdIdx = idx;
+  }
+
+  onProdDragOver(event: DragEvent): void {
+    if (this.dragProdIdx === null) return;
+    event.preventDefault();
+  }
+
+  onProdDrop(block: StudioProductsBlock, targetIdx: number): void {
+    if (this.dragProdIdx === null || this.dragProdIdx === targetIdx) {
+      this.dragProdIdx = null;
+      return;
+    }
+    const [item] = block.items.splice(this.dragProdIdx, 1);
+    block.items.splice(targetIdx, 0, item);
+    this.dragProdIdx = null;
+    this.markDirty();
+  }
+
   blockTypeLabel(type: StudioBlockType): string {
     const labels: Record<StudioBlockType, string> = {
       header: 'Antet Magazin',
       hero: 'Hero Banner',
+      urgency: 'Urgență & Transport',
       text: 'Text & Personalizare',
       products: 'Grilă Produse SuppliKit',
+      categories: 'Categorii Rapide (2×2)',
       coupon: 'Cod Reducere',
       benefits: 'Beneficii (3 col.)',
       spacer: 'Spațiator / Linie',
@@ -268,6 +529,9 @@ export class TemplateEditorComponent implements OnInit, OnDestroy {
         this.dirty = false;
         this.saveState = 'saved';
         this.loading = false;
+        this.undoStack = [];
+        this.redoStack = [];
+        this.lastCommittedSnapshot = this.serializeHistorySnapshot();
         this.validateCurrent();
         this.refreshLiveStockForTemplate();
       },
@@ -342,6 +606,12 @@ export class TemplateEditorComponent implements OnInit, OnDestroy {
         } else if (block.type === 'footer') {
           block.tagline = nextKit.footerTagline;
           block.contactLine = `Întrebări sau comenzi? Scrie-ne la {{support_email}} sau sună la ${nextKit.supportPhone}.`;
+        } else if (block.type === 'categories') {
+          for (const tile of block.items) {
+            if (!tile.url || tile.url.includes(prevKit.shopDomain)) {
+              tile.url = nextKit.shopUrl;
+            }
+          }
         } else if (block.type === 'products') {
           for (const item of block.items) {
             if (item.sku) skusToRefresh.add(item.sku);
@@ -955,25 +1225,27 @@ export class TemplateEditorComponent implements OnInit, OnDestroy {
     this.testSendDialogRef?.nativeElement?.close();
   }
 
-  runTestSend(): void {
+  runTestSend(deliverViaGmail = false): void {
     if (!this.template || !this.testRecipient.trim() || this.testSending) return;
     this.testSending = true;
     this.clearMessages();
-    this.templatesService.testSend(this.template.id, this.testRecipient.trim()).subscribe({
-      next: (result) => {
-        this.testSendResult = result;
-        this.testSendHistory = [result, ...this.testSendHistory]
-          .filter((item, index, items) => items.findIndex((other) => other.id === item.id) === index)
-          .slice(0, 25);
-        this.testSending = false;
-      },
-      error: (error) => {
-        this.captureValidation(error);
-        this.errorMessage = this.apiError(error, 'Simularea test-send a eșuat.');
-        this.testSending = false;
-        this.loadTestSendHistory();
-      },
-    });
+    this.templatesService
+      .testSend(this.template.id, this.testRecipient.trim(), deliverViaGmail)
+      .subscribe({
+        next: (result) => {
+          this.testSendResult = result;
+          this.testSendHistory = [result, ...this.testSendHistory]
+            .filter((item, index, items) => items.findIndex((other) => other.id === item.id) === index)
+            .slice(0, 25);
+          this.testSending = false;
+        },
+        error: (error) => {
+          this.captureValidation(error);
+          this.errorMessage = this.apiError(error, 'Trimiterea de test a eșuat.');
+          this.testSending = false;
+          this.loadTestSendHistory();
+        },
+      });
   }
 
   markDirty(): void {
@@ -987,6 +1259,7 @@ export class TemplateEditorComponent implements OnInit, OnDestroy {
     this.changeSequence += 1;
     this.saveState = 'unsaved';
     this.message = '';
+    this.queueHistorySnapshot();
     this.scheduleAutosave();
     if (this.editorView === 'preview') {
       if (this.previewRefreshTimer) clearTimeout(this.previewRefreshTimer);

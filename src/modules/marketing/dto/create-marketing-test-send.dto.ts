@@ -1,4 +1,4 @@
-import { IsEmail, IsObject, IsOptional, MaxLength } from 'class-validator';
+import { IsBoolean, IsEmail, IsObject, IsOptional, MaxLength } from 'class-validator';
 
 export class CreateMarketingTestSendDto {
   @IsEmail()
@@ -8,4 +8,8 @@ export class CreateMarketingTestSendDto {
   @IsOptional()
   @IsObject()
   sampleData?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsBoolean()
+  deliverViaGmail?: boolean;
 }

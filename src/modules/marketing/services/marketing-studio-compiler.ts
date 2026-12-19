@@ -4,8 +4,10 @@ import { SuppliKitCatalogProduct } from './marketing-catalog.service';
 export type StudioBlockType =
   | 'header'
   | 'hero'
+  | 'urgency'
   | 'text'
   | 'products'
+  | 'categories'
   | 'coupon'
   | 'benefits'
   | 'spacer'
@@ -54,6 +56,7 @@ export interface StudioProductItem {
   regularPrice: number;
   salePrice: number | null;
   discountPercent: number;
+  customBadge?: string;
   ctaLabel?: string;
   stock?: number;
 }
@@ -105,11 +108,35 @@ export interface StudioFooterBlock {
   unsubscribeLabel: string;
 }
 
+export interface StudioUrgencyBlock {
+  id: string;
+  type: 'urgency';
+  badge: string;
+  headline: string;
+  subtext: string;
+  tone: 'warm' | 'brand';
+}
+
+export interface StudioCategoryTile {
+  label: string;
+  subtitle: string;
+  url: string;
+}
+
+export interface StudioCategoriesBlock {
+  id: string;
+  type: 'categories';
+  sectionTitle: string;
+  items: StudioCategoryTile[];
+}
+
 export type StudioBlock =
   | StudioHeaderBlock
   | StudioHeroBlock
+  | StudioUrgencyBlock
   | StudioTextBlock
   | StudioProductsBlock
+  | StudioCategoriesBlock
   | StudioCouponBlock
   | StudioBenefitsBlock
   | StudioSpacerBlock
@@ -357,6 +384,19 @@ export function retargetStudioDocToStore(
       return { ...block, ctaUrl: nextCtaUrl };
     }
 
+    if (block.type === 'categories') {
+      return {
+        ...block,
+        items: (block.items || []).map((tile) => ({
+          ...tile,
+          url:
+            !tile.url || tile.url.includes(prevKit.shopDomain)
+              ? targetKit.shopUrl
+              : tile.url,
+        })),
+      };
+    }
+
     if (block.type === 'products') {
       return {
         ...block,
@@ -565,10 +605,21 @@ export function compileStudioDocumentToMjml(
               const priceHtml = hasDiscount
                 ? `<span style="text-decoration:line-through;color:#94a3b8;font-size:${oldPriceSize};margin-right:6px;">${escapeHtml(formatPriceRon(item.regularPrice))}</span><strong style="color:#dc2626;font-size:${priceSize};">${escapeHtml(formatPriceRon(Number(item.salePrice)))}</strong>`
                 : `<strong style="color:${escapeAttr(primaryColor)};font-size:${priceSize};">${escapeHtml(formatPriceRon(item.regularPrice))}</strong>`;
-              const badgeHtml =
-                block.showDiscountBadge && hasDiscount && Number(item.discountPercent) >= 5
-                  ? `<mj-text align="center" padding="0 0 6px 0"><span style="display:inline-block;background:#fee2e2;color:#b91c1c;font-size:11px;font-weight:700;padding:3px 8px;border-radius:99px;">-${Math.round(Number(item.discountPercent))}%</span></mj-text>`
-                  : '';
+              const customTag = item.customBadge?.trim();
+              const badgePills: string[] = [];
+              if (customTag) {
+                badgePills.push(
+                  `<span style="display:inline-block;background:${escapeAttr(primaryColor)};color:#ffffff;font-size:10px;font-weight:700;padding:3px 8px;border-radius:99px;margin:0 2px;">${escapeHtml(customTag)}</span>`,
+                );
+              }
+              if (block.showDiscountBadge && hasDiscount && Number(item.discountPercent) >= 5) {
+                badgePills.push(
+                  `<span style="display:inline-block;background:#fee2e2;color:#b91c1c;font-size:11px;font-weight:700;padding:3px 8px;border-radius:99px;margin:0 2px;">-${Math.round(Number(item.discountPercent))}%</span>`,
+                );
+              }
+              const badgeHtml = badgePills.length
+                ? `<mj-text align="center" padding="0 0 6px 0">${badgePills.join(' ')}</mj-text>`
+                : '';
               const imgHtml = item.imageUrl?.trim()
                 ? `<mj-image${imgWidthAttr} src="${escapeAttr(item.imageUrl)}" alt="${escapeAttr(item.title)}" href="${prodHref}" border-radius="6px" padding="0 0 10px 0" />`
                 : '';
@@ -586,6 +637,57 @@ export function compileStudioDocumentToMjml(
           sections.push(`
     <mj-section background-color="#ffffff" padding="8px 16px 20px">
 ${colMarkup}
+    </mj-section>`);
+        }
+        break;
+      }
+
+      case 'urgency': {
+        const isBrand = block.tone === 'brand';
+        const boxBg = isBrand ? primaryColor : '#fff7ed';
+        const borderCol = isBrand ? primaryColor : '#fdba74';
+        const headCol = isBrand ? '#ffffff' : '#9a3412';
+        const subCol = isBrand ? '#e2e8f0' : '#7c2d12';
+        const badgeBg = isBrand ? 'rgba(255,255,255,0.18)' : '#ffedd5';
+        sections.push(`
+    <mj-section background-color="#ffffff" padding="12px 24px">
+      <mj-column background-color="${escapeAttr(boxBg)}" border="1px solid ${escapeAttr(borderCol)}" border-radius="8px" padding="14px 16px">
+        ${block.badge?.trim() ? `<mj-text align="center" padding="0 0 6px 0"><span style="display:inline-block;background:${badgeBg};color:${escapeAttr(headCol)};font-size:11px;font-weight:700;letter-spacing:0.5px;padding:3px 10px;border-radius:99px;">${escapeHtml(block.badge)}</span></mj-text>` : ''}
+        ${block.headline?.trim() ? `<mj-text align="center" color="${escapeAttr(headCol)}" font-size="16px" font-weight="700" line-height="22px" padding="0 0 4px 0">${escapeHtml(block.headline)}</mj-text>` : ''}
+        ${block.subtext?.trim() ? `<mj-text align="center" color="${escapeAttr(subCol)}" font-size="12.5px" line-height="18px" padding="0">${escapeHtml(block.subtext)}</mj-text>` : ''}
+      </mj-column>
+    </mj-section>`);
+        break;
+      }
+
+      case 'categories': {
+        const tiles = (block.items || []).slice(0, 4);
+        if (block.sectionTitle?.trim()) {
+          sections.push(`
+    <mj-section background-color="#ffffff" padding="20px 24px 6px">
+      <mj-column>
+        <mj-text align="center" color="${escapeAttr(textColor)}" font-size="19px" font-weight="700" line-height="26px" padding="0">${escapeHtml(block.sectionTitle)}</mj-text>
+      </mj-column>
+    </mj-section>`);
+        }
+        for (let i = 0; i < tiles.length; i += 2) {
+          const pair = tiles.slice(i, i + 2);
+          const colsMarkup = pair
+            .map((tile) => {
+              const href = escapeAttr(appendUtmParams(tile.url || kit.shopUrl, utmCampaign));
+              return `      <mj-column width="50%" padding="6px">
+        <mj-text align="center" padding="0">
+          <a href="${href}" style="display:block;padding:14px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;text-decoration:none;color:${escapeAttr(textColor)};">
+            <strong style="display:block;font-size:14px;color:${escapeAttr(primaryColor)};margin-bottom:3px;">${escapeHtml(tile.label)} →</strong>
+            <span style="display:block;font-size:12px;color:${escapeAttr(mutedColor)};">${escapeHtml(tile.subtitle)}</span>
+          </a>
+        </mj-text>
+      </mj-column>`;
+            })
+            .join('\n');
+          sections.push(`
+    <mj-section background-color="#ffffff" padding="4px 18px 12px">
+${colsMarkup}
     </mj-section>`);
         }
         break;

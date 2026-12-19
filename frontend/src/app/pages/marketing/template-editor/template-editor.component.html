@@ -62,6 +62,24 @@
     </div>
 
     <div class="studio__actions">
+      <button
+        class="ui-button"
+        type="button"
+        (click)="undo()"
+        [disabled]="loading || !undoStack.length"
+        title="Anulează ultima modificare (Cmd/Ctrl + Z)"
+      >
+        ↶ Undo
+      </button>
+      <button
+        class="ui-button"
+        type="button"
+        (click)="redo()"
+        [disabled]="loading || !redoStack.length"
+        title="Refă modificarea (Cmd/Ctrl + Shift + Z)"
+      >
+        ↷ Redo
+      </button>
       <button class="ui-button" type="button" (click)="openAssets()" [disabled]="loading">
         Imagini
       </button>
@@ -69,7 +87,7 @@
         Clonează pe alt magazin
       </button>
       <button class="ui-button" type="button" (click)="openTestSend()" [disabled]="loading || dirty || saving">
-        Test send
+        Email de test
       </button>
       <button class="ui-button" type="button" (click)="save()" [disabled]="loading || saving || !dirty">
         {{ saving ? 'Salvare...' : 'Salvează' }}
@@ -87,43 +105,16 @@
   }
 
   @if (template) {
-    <div class="studio__envelope">
-      <label class="studio__field">
-        <span>Subiect email <em>({{ template.subject.length }}/70)</em></span>
-        <input
-          class="ui-input"
-          type="text"
-          maxlength="255"
-          [(ngModel)]="template.subject"
-          (focus)="insertionTarget = 'subject'"
-          (ngModelChange)="markDirty()"
-          [placeholder]="'Ex: {{first_name}}, modele noi din bumbac în stoc pe {{shop_name}}'"
-        />
-      </label>
-
-      <label class="studio__field">
-        <span>Preheader inbox <em>({{ template.preheader.length }}/100)</em></span>
-        <input
-          class="ui-input"
-          type="text"
-          maxlength="255"
-          [(ngModel)]="template.preheader"
-          (focus)="insertionTarget = 'preheader'"
-          (ngModelChange)="markDirty()"
-          placeholder="Textul secundar afișat lângă subiect în Gmail și Apple Mail"
-        />
-      </label>
-
-      <div class="studio__merge-bar">
-        <span class="studio__merge-label">Variabilă ({{ insertionTarget }}):</span>
-        <select class="ui-select" [(ngModel)]="selectedMergeTag" aria-label="Variabilă personalizare">
-          @for (tag of mergeTags; track tag.key) {
-            <option [value]="tag.key">{{ tag.label }} · {{ tag.token }}</option>
-          }
-        </select>
-        <button class="ui-button" type="button" (click)="insertMergeTag()">Inserează</button>
-      </div>
-    </div>
+    <app-inbox-envelope
+      #inboxEnvelope
+      [subject]="template.subject"
+      [preheader]="template.preheader"
+      [brandKit]="currentBrandKit"
+      [mergeTags]="mergeTags"
+      (subjectChange)="onEnvelopeSubjectChange($event)"
+      (preheaderChange)="onEnvelopePreheaderChange($event)"
+      (openEmojiFor)="openEmojiForEnvelope($event)"
+    ></app-inbox-envelope>
 
     @if (validation?.issues?.length) {
       <div class="studio__issues" aria-live="polite">
@@ -207,20 +198,42 @@
           </section>
 
           <section class="studio__panel">
-            <h2>Structură email ({{ studioDoc.blocks.length }})</h2>
+            <h2>Structură email ({{ studioDoc.blocks.length }}) — trage cu mouse-ul</h2>
             <div class="studio__outline">
               @for (blk of studioDoc.blocks; track blk.id; let idx = $index) {
                 <div
                   class="studio__outline-row"
+                  draggable="true"
                   [class.is-selected]="selectedBlockId === blk.id"
+                  [class.is-drag-over]="dragOverBlockIdx === idx"
+                  (dragstart)="onBlockDragStart(idx, $event)"
+                  (dragover)="onBlockDragOver(idx, $event)"
+                  (drop)="onBlockDrop(idx, $event)"
+                  (dragend)="onBlockDragEnd()"
                   (click)="selectBlock(blk.id)"
                 >
-                  <span>{{ idx + 1 }}. {{ blockTypeLabel(blk.type) }}</span>
+                  <span><b class="studio__drag-handle">⋮⋮</b>{{ idx + 1 }}. {{ blockTypeLabel(blk.type) }}</span>
                   <div class="studio__outline-btns">
                     <button type="button" (click)="moveBlock(idx, -1, $event)" [disabled]="idx === 0" title="Mută sus">↑</button>
                     <button type="button" (click)="moveBlock(idx, 1, $event)" [disabled]="idx === studioDoc.blocks.length - 1" title="Mută jos">↓</button>
                   </div>
                 </div>
+              }
+            </div>
+          </section>
+
+          <section class="studio__panel">
+            <h2>Șabloane rapide (păstrează produsele)</h2>
+            <div class="studio__outline">
+              @for (preset of presets; track preset.id) {
+                <button
+                  type="button"
+                  class="studio__palette-btn"
+                  (click)="applyPreset(preset.id)"
+                >
+                  <strong>{{ preset.label }}</strong>
+                  <span>{{ preset.hint }}</span>
+                </button>
               }
             </div>
           </section>
@@ -243,32 +256,53 @@
           </div>
 
           @if (editorView !== 'mjml') {
-            <div class="studio__tabs" role="group" aria-label="Lățime ecran">
-              <button type="button" [class.is-active]="viewportMode === 'desktop'" (click)="viewportMode = 'desktop'">
-                Desktop 600px
-              </button>
-              <button type="button" [class.is-active]="viewportMode === 'mobile'" (click)="viewportMode = 'mobile'">
-                Mobil 375px
-              </button>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <div class="studio__tabs" role="group" aria-label="Temă previzualizare">
+                <button type="button" [class.is-active]="!darkModePreview" (click)="darkModePreview = false">
+                  ☀ Luminos
+                </button>
+                <button type="button" [class.is-active]="darkModePreview" (click)="darkModePreview = true">
+                  🌙 Dark Mode
+                </button>
+              </div>
+              <div class="studio__tabs" role="group" aria-label="Lățime ecran">
+                <button type="button" [class.is-active]="viewportMode === 'desktop'" (click)="viewportMode = 'desktop'">
+                  Desktop 600px
+                </button>
+                <button type="button" [class.is-active]="viewportMode === 'mobile'" (click)="viewportMode = 'mobile'">
+                  Mobil 375px
+                </button>
+              </div>
             </div>
           }
         </div>
 
         @if (editorView === 'studio' && studioDoc) {
-          <div class="studio__canvas-scroll" [style.background]="studioDoc.theme.canvasBg || currentBrandKit.canvasBg">
+          <div
+            class="studio__canvas-scroll"
+            [class.is-dark]="darkModePreview"
+            [style.background]="studioDoc.theme.canvasBg || currentBrandKit.canvasBg"
+          >
             <div
               class="studio__email-sheet"
               [class.is-mobile]="viewportMode === 'mobile'"
+              [class.is-dark]="darkModePreview"
               [style.color]="studioDoc.theme.textColor || currentBrandKit.textColor"
             >
               @for (block of studioDoc.blocks; track block.id; let idx = $index) {
                 <article
                   class="studio__block"
+                  draggable="true"
                   [class.is-selected]="selectedBlockId === block.id"
+                  [class.is-drag-over]="dragOverBlockIdx === idx"
+                  (dragstart)="onBlockDragStart(idx, $event)"
+                  (dragover)="onBlockDragOver(idx, $event)"
+                  (drop)="onBlockDrop(idx, $event)"
+                  (dragend)="onBlockDragEnd()"
                   (click)="selectBlock(block.id); insertionTarget = 'content'"
                 >
                   <div class="studio__block-toolbar">
-                    <span>{{ blockTypeLabel(block.type) }}</span>
+                    <span>⋮⋮ {{ blockTypeLabel(block.type) }}</span>
                     <div>
                       <button type="button" (click)="moveBlock(idx, -1, $event)" [disabled]="idx === 0" title="Mută sus">↑</button>
                       <button type="button" (click)="moveBlock(idx, 1, $event)" [disabled]="idx === studioDoc.blocks.length - 1" title="Mută jos">↓</button>
@@ -311,6 +345,24 @@
                           <span class="eb-btn" [style.background]="studioDoc.theme.accentColor || currentBrandKit.accentColor">
                             {{ block.ctaLabel }}
                           </span>
+                        }
+                      </div>
+                    }
+
+                    @case ('urgency') {
+                      <div
+                        class="eb-urgency"
+                        [class.is-brand]="block.tone === 'brand'"
+                        [style.background]="block.tone === 'brand' ? (studioDoc.theme.primaryColor || currentBrandKit.primaryColor) : '#fff7ed'"
+                      >
+                        @if (block.badge) {
+                          <div class="eb-urgency__badge">{{ block.badge }}</div>
+                        }
+                        @if (block.headline) {
+                          <strong>{{ block.headline }}</strong>
+                        }
+                        @if (block.subtext) {
+                          <span>{{ block.subtext }}</span>
                         }
                       </div>
                     }
@@ -363,9 +415,19 @@
                                 @if (prod.imageUrl) {
                                   <img [src]="prod.imageUrl" [alt]="prod.title" loading="lazy" />
                                 }
-                                @if (block.showDiscountBadge && prod.salePrice && prod.discountPercent >= 5) {
-                                  <span class="eb-card__discount">-{{ prod.discountPercent }}%</span>
-                                }
+                                <div>
+                                  @if (prod.customBadge) {
+                                    <span
+                                      class="eb-card__custom-badge"
+                                      [style.background]="studioDoc.theme.primaryColor || currentBrandKit.primaryColor"
+                                    >
+                                      {{ prod.customBadge }}
+                                    </span>
+                                  }
+                                  @if (block.showDiscountBadge && prod.salePrice && prod.discountPercent >= 5) {
+                                    <span class="eb-card__discount">-{{ prod.discountPercent }}%</span>
+                                  }
+                                </div>
                                 <strong>{{ prod.title }}</strong>
                                 <div class="eb-card__price">
                                   @if (prod.salePrice && prod.salePrice < prod.regularPrice) {
@@ -382,6 +444,24 @@
                             }
                           </div>
                         }
+                      </div>
+                    }
+
+                    @case ('categories') {
+                      <div class="eb-categories">
+                        @if (block.sectionTitle) {
+                          <h4>{{ block.sectionTitle }}</h4>
+                        }
+                        <div class="eb-categories__grid" [class.is-mobile]="viewportMode === 'mobile'">
+                          @for (tile of block.items; track $index) {
+                            <div class="eb-cat-tile">
+                              <strong [style.color]="studioDoc.theme.primaryColor || currentBrandKit.primaryColor">
+                                {{ tile.label }} →
+                              </strong>
+                              <span>{{ tile.subtitle }}</span>
+                            </div>
+                          }
+                        </div>
                       </div>
                     }
 
@@ -499,7 +579,10 @@
                 </label>
                 @if (blk.showAnnouncement) {
                   <label class="studio__field">
-                    <span>Text anunț</span>
+                    <span>
+                      Text anunț
+                      <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'announcementText', 'Bară anunț')">😊 Emoji</button>
+                    </span>
                     <input class="ui-input" type="text" [(ngModel)]="blk.announcementText" (ngModelChange)="markDirty()" />
                   </label>
                 }
@@ -525,15 +608,24 @@
 
               @case ('hero') {
                 <label class="studio__field">
-                  <span>Badge deasupra titlului</span>
+                  <span>
+                    Badge deasupra titlului
+                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'eyebrow', 'Badge Hero')">😊 Emoji</button>
+                  </span>
                   <input class="ui-input" type="text" [(ngModel)]="blk.eyebrow" (ngModelChange)="markDirty()" />
                 </label>
                 <label class="studio__field">
-                  <span>Titlu principal</span>
+                  <span>
+                    Titlu principal
+                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'headline', 'Titlu Hero')">😊 Emoji</button>
+                  </span>
                   <input class="ui-input" type="text" [(ngModel)]="blk.headline" (ngModelChange)="markDirty()" />
                 </label>
                 <label class="studio__field">
-                  <span>Subtitlu / mesaj</span>
+                  <span>
+                    Subtitlu / mesaj
+                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'subheadline', 'Subtitlu Hero')">😊 Emoji</button>
+                  </span>
                   <textarea class="ui-input" rows="3" [(ngModel)]="blk.subheadline" (ngModelChange)="markDirty()"></textarea>
                 </label>
                 <div class="studio__chip-row">
@@ -588,13 +680,51 @@
                 </div>
               }
 
+              @case ('urgency') {
+                <label class="studio__field">
+                  <span>
+                    Etichetă scurtă (badge)
+                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'badge', 'Badge urgență')">😊 Emoji</button>
+                  </span>
+                  <input class="ui-input" type="text" [(ngModel)]="blk.badge" (ngModelChange)="markDirty()" />
+                </label>
+                <label class="studio__field">
+                  <span>
+                    Mesaj principal urgență
+                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'headline', 'Titlu urgență')">😊 Emoji</button>
+                  </span>
+                  <input class="ui-input" type="text" [(ngModel)]="blk.headline" (ngModelChange)="markDirty()" />
+                </label>
+                <label class="studio__field">
+                  <span>Detalii livrare / prag transport</span>
+                  <input class="ui-input" type="text" [(ngModel)]="blk.subtext" (ngModelChange)="markDirty()" />
+                </label>
+                <div class="studio__field">
+                  <span>Stil vizual</span>
+                  <div class="studio__tabs studio__tabs--full" role="group">
+                    <button type="button" [class.is-active]="blk.tone === 'warm'" (click)="setUrgencyTone(blk, 'warm')">
+                      Portocaliu Ofertă
+                    </button>
+                    <button type="button" [class.is-active]="blk.tone === 'brand'" (click)="setUrgencyTone(blk, 'brand')">
+                      Culoare Brand
+                    </button>
+                  </div>
+                </div>
+              }
+
               @case ('text') {
                 <label class="studio__field">
-                  <span>Titlu secțiune</span>
+                  <span>
+                    Titlu secțiune
+                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'heading', 'Titlu text')">😊 Emoji</button>
+                  </span>
                   <input class="ui-input" type="text" [(ngModel)]="blk.heading" (ngModelChange)="markDirty()" />
                 </label>
                 <label class="studio__field">
-                  <span>Conținut text</span>
+                  <span>
+                    Conținut text
+                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'body', 'Conținut text')">😊 Emoji</button>
+                  </span>
                   <textarea class="ui-input" rows="5" [(ngModel)]="blk.body" (ngModelChange)="markDirty()"></textarea>
                 </label>
                 <div class="studio__chip-row">
@@ -640,7 +770,10 @@
                   + Alege produse din SuppliKit ({{ blk.items.length }})
                 </button>
                 <label class="studio__field">
-                  <span>Titlu secțiune produse</span>
+                  <span>
+                    Titlu secțiune produse
+                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'sectionTitle', 'Titlu secțiune produse')">😊 Emoji</button>
+                  </span>
                   <input class="ui-input" type="text" [(ngModel)]="blk.sectionTitle" (ngModelChange)="markDirty()" />
                 </label>
                 <label class="studio__field">
@@ -688,25 +821,85 @@
                 @if (blk.items.length) {
                   <div class="studio__selected-prods">
                     @for (p of blk.items; track p.sku; let pIdx = $index) {
-                      <div class="studio__selected-prod">
-                        <div>
-                          <strong>{{ p.sku }}</strong>
-                          <span>{{ p.title }}</span>
+                      <div>
+                        <div
+                          class="studio__selected-prod"
+                          draggable="true"
+                          (dragstart)="onProdDragStart(pIdx)"
+                          (dragover)="onProdDragOver($event)"
+                          (drop)="onProdDrop(blk, pIdx)"
+                        >
+                          <div>
+                            <strong>⋮⋮ {{ p.sku }}</strong>
+                            <span>{{ p.title }}</span>
+                          </div>
+                          <div class="studio__outline-btns">
+                            <button type="button" (click)="toggleEditProduct(p.sku)" title="Personalizează titlul sau badge-ul pe card">✎</button>
+                            <button type="button" (click)="moveProductInBlock(blk, pIdx, -1)" [disabled]="pIdx === 0">↑</button>
+                            <button type="button" (click)="moveProductInBlock(blk, pIdx, 1)" [disabled]="pIdx === blk.items.length - 1">↓</button>
+                            <button type="button" (click)="removeProductFromBlock(blk, pIdx)">✕</button>
+                          </div>
                         </div>
-                        <div class="studio__outline-btns">
-                          <button type="button" (click)="moveProductInBlock(blk, pIdx, -1)" [disabled]="pIdx === 0">↑</button>
-                          <button type="button" (click)="moveProductInBlock(blk, pIdx, 1)" [disabled]="pIdx === blk.items.length - 1">↓</button>
-                          <button type="button" (click)="removeProductFromBlock(blk, pIdx)">✕</button>
-                        </div>
+
+                        @if (editingProductSku === p.sku) {
+                          <div class="studio__prod-edit">
+                            <label class="studio__field">
+                              <span>Titlu scurtat în email</span>
+                              <input class="ui-input" type="text" [(ngModel)]="p.title" (ngModelChange)="markDirty()" />
+                            </label>
+                            <label class="studio__field">
+                              <span>Badge opțional pe card</span>
+                              <input class="ui-input" type="text" [(ngModel)]="p.customBadge" (ngModelChange)="markDirty()" placeholder="Ex: Best Seller / Stoc limitat" />
+                            </label>
+                            <div class="studio__chip-row">
+                              <button type="button" (click)="applyQuickBadge(p, '🔥 Best Seller')">🔥 Best Seller</button>
+                              <button type="button" (click)="applyQuickBadge(p, '⚡ Stoc limitat')">⚡ Stoc limitat</button>
+                              <button type="button" (click)="applyQuickBadge(p, '✨ Model Nou')">✨ Model Nou</button>
+                            </div>
+                            <label class="studio__field">
+                              <span>Text buton pe acest card</span>
+                              <input class="ui-input" type="text" [(ngModel)]="p.ctaLabel" (ngModelChange)="markDirty()" [placeholder]="blk.ctaLabel || 'Vezi produsul'" />
+                            </label>
+                          </div>
+                        }
                       </div>
                     }
                   </div>
                 }
               }
 
+              @case ('categories') {
+                <label class="studio__field">
+                  <span>
+                    Titlu secțiune categorii
+                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'sectionTitle', 'Titlu categorii')">😊 Emoji</button>
+                  </span>
+                  <input class="ui-input" type="text" [(ngModel)]="blk.sectionTitle" (ngModelChange)="markDirty()" />
+                </label>
+                @for (tile of blk.items; track $index; let cIdx = $index) {
+                  <div class="studio__prod-edit">
+                    <label class="studio__field">
+                      <span>Categorie {{ cIdx + 1 }} — Nume</span>
+                      <input class="ui-input" type="text" [(ngModel)]="tile.label" (ngModelChange)="markDirty()" />
+                    </label>
+                    <label class="studio__field">
+                      <span>Subtitlu scurt</span>
+                      <input class="ui-input" type="text" [(ngModel)]="tile.subtitle" (ngModelChange)="markDirty()" />
+                    </label>
+                    <label class="studio__field">
+                      <span>Link categorie</span>
+                      <input class="ui-input" type="url" [(ngModel)]="tile.url" (ngModelChange)="markDirty()" />
+                    </label>
+                  </div>
+                }
+              }
+
               @case ('coupon') {
                 <label class="studio__field">
-                  <span>Titlu ofertă voucher</span>
+                  <span>
+                    Titlu ofertă voucher
+                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'headline', 'Titlu voucher')">😊 Emoji</button>
+                  </span>
                   <input class="ui-input" type="text" [(ngModel)]="blk.headline" (ngModelChange)="markDirty()" />
                 </label>
                 <label class="studio__field">
@@ -943,25 +1136,51 @@
 <dialog #testSendDialog class="studio-dialog studio-dialog--narrow" [attr.closedby]="'any'" aria-labelledby="test-dialog-title">
   <header class="studio-dialog__head">
     <div>
-      <h1 id="test-dialog-title">Simulare Test Send</h1>
-      <p>Verifică randarea variabilelor și validarea template-ului (fără livrare externă până la activarea SES).</p>
+      <h1 id="test-dialog-title">Trimite Email de Test (Intern)</h1>
+      <p>Verifică emailul real pe telefon/Gmail (permis doar către adresa ta sau adresele interne ale magazinelor).</p>
     </div>
     <button class="ui-button" type="button" (click)="closeTestSend()">Închide</button>
   </header>
 
   <div class="studio-dialog__form">
     <label class="studio__field">
-      <span>Destinatar intern</span>
+      <span>Adresa ta de email (sau office@...)</span>
       <input class="ui-input" type="email" maxlength="255" [(ngModel)]="testRecipient" />
     </label>
-    <button class="ui-button ui-button--primary" type="button" (click)="runTestSend()" [disabled]="!testRecipient.trim() || testSending">
-      {{ testSending ? 'Se simulează...' : 'Rulează simularea' }}
-    </button>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button
+        class="ui-button ui-button--primary"
+        type="button"
+        (click)="runTestSend(true)"
+        [disabled]="!testRecipient.trim() || testSending"
+      >
+        {{ testSending ? 'Se trimite...' : '✉ Trimite email REAL în Inbox' }}
+      </button>
+      <button
+        class="ui-button"
+        type="button"
+        (click)="runTestSend(false)"
+        [disabled]="!testRecipient.trim() || testSending"
+      >
+        Simulare rapidă (fără trimitere)
+      </button>
+    </div>
 
     @if (testSendResult) {
       <div class="studio__banner">
-        Simulare efectuată ({{ testSendResult.status }} · {{ testSendResult.provider }}) pentru {{ testSendResult.recipient }}.
+        @if (testSendResult.status === 'sent') {
+          ✓ Email de test trimis real în Inbox către <strong>{{ testSendResult.recipient }}</strong> (prin {{ testSendResult.provider }}).
+        } @else {
+          Simulare efectuată ({{ testSendResult.status }} · {{ testSendResult.provider }}) pentru {{ testSendResult.recipient }}.
+        }
       </div>
     }
   </div>
 </dialog>
+
+<!-- COMPLETE ROMANIAN EMOJI PICKER DIALOG -->
+<app-emoji-picker-dialog
+  #emojiDialog
+  [targetLabel]="emojiTargetLabel"
+  (emojiSelected)="onEmojiSelected($event)"
+></app-emoji-picker-dialog>

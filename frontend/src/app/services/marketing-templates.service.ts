@@ -291,10 +291,14 @@ export class MarketingTemplatesService {
     return this.http.get<CatalogProductsResponse>('/api/marketing/catalog/products', { params });
   }
 
-  testSend(id: number, recipient: string): Observable<MarketingTestSend> {
+  testSend(
+    id: number,
+    recipient: string,
+    deliverViaGmail = false,
+  ): Observable<MarketingTestSend> {
     return this.http.post<MarketingTestSend>(
       `/api/marketing/templates/${id}/test-send`,
-      { recipient },
+      { recipient, deliverViaGmail },
     );
   }
 

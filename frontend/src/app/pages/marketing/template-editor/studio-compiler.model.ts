@@ -6,8 +6,10 @@ import {
 export type StudioBlockType =
   | 'header'
   | 'hero'
+  | 'urgency'
   | 'text'
   | 'products'
+  | 'categories'
   | 'coupon'
   | 'benefits'
   | 'spacer'
@@ -56,6 +58,7 @@ export interface StudioProductItem {
   regularPrice: number;
   salePrice: number | null;
   discountPercent: number;
+  customBadge?: string;
   ctaLabel?: string;
   stock?: number;
 }
@@ -107,11 +110,35 @@ export interface StudioFooterBlock {
   unsubscribeLabel: string;
 }
 
+export interface StudioUrgencyBlock {
+  id: string;
+  type: 'urgency';
+  badge: string;
+  headline: string;
+  subtext: string;
+  tone: 'warm' | 'brand';
+}
+
+export interface StudioCategoryTile {
+  label: string;
+  subtitle: string;
+  url: string;
+}
+
+export interface StudioCategoriesBlock {
+  id: string;
+  type: 'categories';
+  sectionTitle: string;
+  items: StudioCategoryTile[];
+}
+
 export type StudioBlock =
   | StudioHeaderBlock
   | StudioHeroBlock
+  | StudioUrgencyBlock
   | StudioTextBlock
   | StudioProductsBlock
+  | StudioCategoriesBlock
   | StudioCouponBlock
   | StudioBenefitsBlock
   | StudioSpacerBlock
@@ -299,6 +326,15 @@ export function createBlockOfType(type: StudioBlockType, kit: StoreBrandKit): St
         ctaUrl: kit.shopUrl,
         align: 'center',
       };
+    case 'urgency':
+      return {
+        id: nextBlockId('urgency'),
+        type: 'urgency',
+        badge: '⏰ OFERTĂ LIMITATĂ',
+        headline: 'Reducerea este activă până Duminică la 23:59',
+        subtext: 'Transport gratuit la comenzi peste 299 lei · Expediere 24–48h din stoc propriu',
+        tone: 'warm',
+      };
     case 'text':
       return {
         id: nextBlockId('text'),
@@ -319,6 +355,18 @@ export function createBlockOfType(type: StudioBlockType, kit: StoreBrandKit): St
         ctaLabel: 'Vezi produsul',
         showDiscountBadge: true,
         items: [],
+      };
+    case 'categories':
+      return {
+        id: nextBlockId('categories'),
+        type: 'categories',
+        sectionTitle: 'Explorează pe categorii',
+        items: [
+          { label: 'Lenjerii Finet 6 Piese', subtitle: 'Moi și ușor de întreținut', url: kit.shopUrl },
+          { label: 'Bumbac 100% & Satinat', subtitle: 'Răsfăț și respirabilitate', url: kit.shopUrl },
+          { label: 'Pilote & Perne Confort', subtitle: 'Somn odihnitor în fiecare seară', url: kit.shopUrl },
+          { label: 'Huse cu Elastic', subtitle: 'Fixare impecabilă pe saltea', url: kit.shopUrl },
+        ],
       };
     case 'coupon':
       return {
@@ -357,6 +405,121 @@ export function createBlockOfType(type: StudioBlockType, kit: StoreBrandKit): St
         unsubscribeLabel: 'Dezabonare cu un click',
       };
   }
+}
+
+export type StudioPresetId = 'new-collection' | 'weekend-sale' | 'vip-loyalty' | 'winback';
+
+export interface StudioPresetMeta {
+  id: StudioPresetId;
+  label: string;
+  hint: string;
+  suggestedSubject: string;
+  suggestedPreheader: string;
+}
+
+export const STUDIO_PRESETS: ReadonlyArray<StudioPresetMeta> = [
+  {
+    id: 'new-collection',
+    label: '✨ Lansare Colecție Nouă',
+    hint: 'Hero + Grilă produse + Beneficii',
+    suggestedSubject: '✨ {{first_name}}, modele noi în stoc pe {{shop_name}}',
+    suggestedPreheader: 'Stoc proaspăt verificat în depozit cu livrare rapidă 24–48h',
+  },
+  {
+    id: 'weekend-sale',
+    label: '🔥 Weekend Sale / Lichidare',
+    hint: 'Urgență + Hero promo + Produse + Cupon',
+    suggestedSubject: '🔥 {{first_name}}, Weekend Sale până la -70% pe {{shop_name}}',
+    suggestedPreheader: 'Oferta expiră Duminică la 23:59 + cod extra reducere în interior',
+  },
+  {
+    id: 'vip-loyalty',
+    label: '💎 Voucher VIP Clienți Fideli',
+    hint: 'Scrisoare personală + Cod VIP + Recomandări',
+    suggestedSubject: '💎 Cadou VIP pentru tine, {{first_name}} — mulțumim că ești client {{shop_name}}',
+    suggestedPreheader: 'Un cod exclusiv de reducere rezervat clienților noștri fideli',
+  },
+  {
+    id: 'winback',
+    label: '🎁 Reactivare Win-Back',
+    hint: 'Mesaj cald + Voucher cadou + Categorii 2×2',
+    suggestedSubject: '🎁 {{first_name}}, ți-am păstrat un voucher cadou pe {{shop_name}}',
+    suggestedPreheader: 'Vezi ce modele noi au intrat în depozit de la ultima ta vizită',
+  },
+];
+
+export function buildPresetStudioDocument(
+  presetId: StudioPresetId,
+  kit: StoreBrandKit,
+  existingProducts: StudioProductItem[] = [],
+): StudioDocument {
+  const doc = createStarterStudioDocument(kit, presetId);
+  const prods = createBlockOfType('products', kit) as StudioProductsBlock;
+  prods.items = existingProducts.map((p) => ({ ...p }));
+
+  if (presetId === 'weekend-sale') {
+    const hero = createBlockOfType('hero', kit) as StudioHeroBlock;
+    hero.eyebrow = '🔥 WEEKEND SALE ÎN STOC';
+    hero.headline = 'Reduceri de până la -70% la modelele favorite';
+    hero.subheadline = 'Salut, {{first_name}}! Stocurile sunt limitate și pleacă direct din depozitul {{shop_name}}.';
+    hero.ctaLabel = 'Prinde reducerile de weekend';
+    const coupon = createBlockOfType('coupon', kit) as StudioCouponBlock;
+    coupon.headline = 'Extra -10% peste prețurile deja reduse';
+    coupon.code = 'WEEKEND10';
+    doc.blocks = [
+      createBlockOfType('header', kit),
+      createBlockOfType('urgency', kit),
+      hero,
+      prods,
+      coupon,
+      createBlockOfType('benefits', kit),
+      createBlockOfType('footer', kit),
+    ];
+  } else if (presetId === 'vip-loyalty') {
+    const text = createBlockOfType('text', kit) as StudioTextBlock;
+    text.heading = 'Mulțumim pentru încredere, {{first_name}}! ❤️';
+    text.body =
+      'Pentru că faci parte dintre clienții fideli {{shop_name}}, ți-am activat un cod VIP pe care îl poți folosi la oricare dintre modelele în stoc.';
+    const coupon = createBlockOfType('coupon', kit) as StudioCouponBlock;
+    coupon.headline = 'Codul tău VIP de client fidel';
+    coupon.code = 'VIP15';
+    coupon.details = '15% extra reducere în coș · Livrare prioritară din depozit';
+    doc.blocks = [
+      createBlockOfType('header', kit),
+      text,
+      coupon,
+      prods,
+      createBlockOfType('benefits', kit),
+      createBlockOfType('footer', kit),
+    ];
+  } else if (presetId === 'winback') {
+    const hero = createBlockOfType('hero', kit) as StudioHeroBlock;
+    hero.eyebrow = '🎁 BINE AI REVENIT';
+    hero.headline = 'Ne-a fost dor de tine, {{first_name}}!';
+    hero.subheadline = 'Am adus zeci de modele noi în depozitul {{shop_name}} și ți-am pregătit un voucher de bun-revenit.';
+    hero.ctaLabel = 'Vezi noutățile din magazin';
+    const coupon = createBlockOfType('coupon', kit) as StudioCouponBlock;
+    coupon.headline = 'Voucherul tău cadou de bun-revenit';
+    coupon.code = 'CADOU15';
+    doc.blocks = [
+      createBlockOfType('header', kit),
+      hero,
+      coupon,
+      createBlockOfType('categories', kit),
+      prods,
+      createBlockOfType('footer', kit),
+    ];
+  } else {
+    doc.blocks = [
+      createBlockOfType('header', kit),
+      createBlockOfType('hero', kit),
+      prods,
+      createBlockOfType('categories', kit),
+      createBlockOfType('benefits', kit),
+      createBlockOfType('footer', kit),
+    ];
+  }
+  return doc;
 }
 
 export function createStarterStudioDocument(
@@ -607,10 +770,21 @@ export function compileStudioDocumentToMjml(
               const priceHtml = hasDiscount
                 ? `<span style="text-decoration:line-through;color:#94a3b8;font-size:${oldPriceSize};margin-right:6px;">${escapeHtml(formatPriceRon(item.regularPrice))}</span><strong style="color:#dc2626;font-size:${priceSize};">${escapeHtml(formatPriceRon(Number(item.salePrice)))}</strong>`
                 : `<strong style="color:${escapeAttr(primaryColor)};font-size:${priceSize};">${escapeHtml(formatPriceRon(item.regularPrice))}</strong>`;
-              const badgeHtml =
-                block.showDiscountBadge && hasDiscount && Number(item.discountPercent) >= 5
-                  ? `<mj-text align="center" padding="0 0 6px 0"><span style="display:inline-block;background:#fee2e2;color:#b91c1c;font-size:11px;font-weight:700;padding:3px 8px;border-radius:99px;">-${Math.round(Number(item.discountPercent))}%</span></mj-text>`
-                  : '';
+              const customTag = item.customBadge?.trim();
+              const badgePills: string[] = [];
+              if (customTag) {
+                badgePills.push(
+                  `<span style="display:inline-block;background:${escapeAttr(primaryColor)};color:#ffffff;font-size:10px;font-weight:700;padding:3px 8px;border-radius:99px;margin:0 2px;">${escapeHtml(customTag)}</span>`,
+                );
+              }
+              if (block.showDiscountBadge && hasDiscount && Number(item.discountPercent) >= 5) {
+                badgePills.push(
+                  `<span style="display:inline-block;background:#fee2e2;color:#b91c1c;font-size:11px;font-weight:700;padding:3px 8px;border-radius:99px;margin:0 2px;">-${Math.round(Number(item.discountPercent))}%</span>`,
+                );
+              }
+              const badgeHtml = badgePills.length
+                ? `<mj-text align="center" padding="0 0 6px 0">${badgePills.join(' ')}</mj-text>`
+                : '';
               const imgHtml = item.imageUrl?.trim()
                 ? `<mj-image${imgWidthAttr} src="${escapeAttr(item.imageUrl)}" alt="${escapeAttr(item.title)}" href="${prodHref}" border-radius="6px" padding="0 0 10px 0" />`
                 : '';
@@ -628,6 +802,57 @@ export function compileStudioDocumentToMjml(
           sections.push(`
     <mj-section background-color="#ffffff" padding="8px 16px 20px">
 ${colMarkup}
+    </mj-section>`);
+        }
+        break;
+      }
+
+      case 'urgency': {
+        const isBrand = block.tone === 'brand';
+        const boxBg = isBrand ? primaryColor : '#fff7ed';
+        const borderCol = isBrand ? primaryColor : '#fdba74';
+        const headCol = isBrand ? '#ffffff' : '#9a3412';
+        const subCol = isBrand ? '#e2e8f0' : '#7c2d12';
+        const badgeBg = isBrand ? 'rgba(255,255,255,0.18)' : '#ffedd5';
+        sections.push(`
+    <mj-section background-color="#ffffff" padding="12px 24px">
+      <mj-column background-color="${escapeAttr(boxBg)}" border="1px solid ${escapeAttr(borderCol)}" border-radius="8px" padding="14px 16px">
+        ${block.badge?.trim() ? `<mj-text align="center" padding="0 0 6px 0"><span style="display:inline-block;background:${badgeBg};color:${escapeAttr(headCol)};font-size:11px;font-weight:700;letter-spacing:0.5px;padding:3px 10px;border-radius:99px;">${escapeHtml(block.badge)}</span></mj-text>` : ''}
+        ${block.headline?.trim() ? `<mj-text align="center" color="${escapeAttr(headCol)}" font-size="16px" font-weight="700" line-height="22px" padding="0 0 4px 0">${escapeHtml(block.headline)}</mj-text>` : ''}
+        ${block.subtext?.trim() ? `<mj-text align="center" color="${escapeAttr(subCol)}" font-size="12.5px" line-height="18px" padding="0">${escapeHtml(block.subtext)}</mj-text>` : ''}
+      </mj-column>
+    </mj-section>`);
+        break;
+      }
+
+      case 'categories': {
+        const tiles = (block.items || []).slice(0, 4);
+        if (block.sectionTitle?.trim()) {
+          sections.push(`
+    <mj-section background-color="#ffffff" padding="20px 24px 6px">
+      <mj-column>
+        <mj-text align="center" color="${escapeAttr(textColor)}" font-size="19px" font-weight="700" line-height="26px" padding="0">${escapeHtml(block.sectionTitle)}</mj-text>
+      </mj-column>
+    </mj-section>`);
+        }
+        for (let i = 0; i < tiles.length; i += 2) {
+          const pair = tiles.slice(i, i + 2);
+          const colsMarkup = pair
+            .map((tile) => {
+              const href = escapeAttr(appendUtmParams(tile.url || kit.shopUrl, utmCampaign));
+              return `      <mj-column width="50%" padding="6px">
+        <mj-text align="center" padding="0">
+          <a href="${href}" style="display:block;padding:14px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;text-decoration:none;color:${escapeAttr(textColor)};">
+            <strong style="display:block;font-size:14px;color:${escapeAttr(primaryColor)};margin-bottom:3px;">${escapeHtml(tile.label)} →</strong>
+            <span style="display:block;font-size:12px;color:${escapeAttr(mutedColor)};">${escapeHtml(tile.subtitle)}</span>
+          </a>
+        </mj-text>
+      </mj-column>`;
+            })
+            .join('\n');
+          sections.push(`
+    <mj-section background-color="#ffffff" padding="4px 18px 12px">
+${colsMarkup}
     </mj-section>`);
         }
         break;

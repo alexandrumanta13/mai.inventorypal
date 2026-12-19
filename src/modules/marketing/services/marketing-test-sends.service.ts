@@ -8,7 +8,12 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
+import { google } from 'googleapis';
 import { Repository } from 'typeorm';
+import {
+  createMailPalGmailAuth,
+  resolveMailPalGmailMailbox,
+} from '../../gmail/services/gmail-mailbox-config';
 import { CreateMarketingTestSendDto } from '../dto/create-marketing-test-send.dto';
 import {
   MarketingTestSend,
@@ -18,8 +23,17 @@ import {
   MARKETING_TEST_PROVIDER,
   MarketingTestProvider,
 } from '../providers/marketing-test-provider';
+import { getBrandKitByDomainId } from './marketing-brand-kits';
 import { MarketingTemplateContentService } from './marketing-template-content.service';
 import { MarketingTemplatesService } from './marketing-templates.service';
+
+const INTERNAL_TEST_DOMAINS = new Set([
+  'fabricadeasternuturi.ro',
+  'fabrica-pucioasa.ro',
+  'asternuturi-pucioasa.ro',
+  'depozituldeasternuturi.ro',
+  'inventorypal.ro',
+]);
 
 @Injectable()
 export class MarketingTestSendsService {
@@ -50,20 +64,18 @@ export class MarketingTestSendsService {
     const recipient = dto.recipient.trim().toLowerCase();
     const requester = requestedBy.trim().toLowerCase();
     const allowlist = this.getAllowlist();
-    const nodeEnv = this.configService.get<string>('NODE_ENV', 'development');
+    const recipientDomain = recipient.split('@')[1] || '';
+    const isInternalAddress =
+      (requester && recipient === requester) || INTERNAL_TEST_DOMAINS.has(recipientDomain);
     const recipientAllowed = allowlist.length
-      ? allowlist.includes(recipient)
-      : nodeEnv !== 'production' && recipient === requester;
+      ? allowlist.includes(recipient) || isInternalAddress
+      : isInternalAddress;
 
-    if (!allowlist.length && nodeEnv === 'production') {
-      await this.storeBlocked(template, recipient, requester, dto.sampleData, 'allowlist_not_configured');
-      throw new ServiceUnavailableException(
-        'Marketing test sends require MARKETING_TEST_RECIPIENT_ALLOWLIST in production.',
-      );
-    }
     if (!recipientAllowed) {
       await this.storeBlocked(template, recipient, requester, dto.sampleData, 'recipient_not_allowlisted');
-      throw new ForbiddenException('Recipient is not in the marketing test allowlist.');
+      throw new ForbiddenException(
+        'Testul poate fi trimis doar pe adresa operatorului logat sau pe adresele interne ale magazinelor.',
+      );
     }
 
     const validation = this.contentService.validate({
@@ -86,8 +98,9 @@ export class MarketingTestSendsService {
       });
     }
 
-    const renderedSubject = this.contentService.render(template.subject, dto.sampleData);
-    const renderedMjml = this.contentService.render(template.mjmlSource, dto.sampleData);
+    const domainId = Number(template.domainId || 1);
+    const renderedSubject = this.contentService.render(template.subject, dto.sampleData, domainId);
+    const renderedMjml = this.contentService.render(template.mjmlSource, dto.sampleData, domainId);
     const compiled = await this.templatesService.compile(renderedMjml);
     const contentChecksum = createHash('sha256')
       .update(JSON.stringify({ recipient, renderedSubject, html: compiled.html }))
@@ -106,12 +119,14 @@ export class MarketingTestSendsService {
     }));
 
     try {
-      const result = await this.provider.send({
-        recipient,
-        subject: renderedSubject,
-        html: compiled.html,
-        idempotencyKey: `marketing-test:${pending.id}:${contentChecksum}`,
-      });
+      const result = dto.deliverViaGmail
+        ? await this.sendViaInternalGmail(template, recipient, renderedSubject, compiled.html)
+        : await this.provider.send({
+            recipient,
+            subject: renderedSubject,
+            html: compiled.html,
+            idempotencyKey: `marketing-test:${pending.id}:${contentChecksum}`,
+          });
       pending.provider = result.provider;
       pending.providerMessageId = result.providerMessageId;
       pending.status = result.status === 'sent'
@@ -135,6 +150,76 @@ export class MarketingTestSendsService {
       .split(',')
       .map((email) => email.trim().toLowerCase())
       .filter(Boolean);
+  }
+
+  private async sendViaInternalGmail(
+    template: { domainId?: number | null },
+    recipient: string,
+    renderedSubject: string,
+    compiledHtml: string,
+  ): Promise<{
+    status: 'sent';
+    provider: string;
+    providerMessageId: string | null;
+    metadata: Record<string, unknown>;
+  }> {
+    const kit = getBrandKitByDomainId(Number(template.domainId || 1));
+    const mailbox =
+      resolveMailPalGmailMailbox(kit.replyToEmail)
+      || resolveMailPalGmailMailbox(null);
+    if (!mailbox) {
+      throw new ServiceUnavailableException(
+        'Nicio căsuță Google Workspace nu este configurată pentru trimiterea emailului de test.',
+      );
+    }
+
+    const auth = createMailPalGmailAuth({
+      ...mailbox,
+      scopes: mailbox.scopes?.length
+        ? Array.from(new Set([...mailbox.scopes, 'https://www.googleapis.com/auth/gmail.send']))
+        : undefined,
+    });
+    const gmail = google.gmail({ version: 'v1', auth });
+    const subjectHeader = `=?UTF-8?B?${Buffer.from(`[TEST] ${renderedSubject}`, 'utf8').toString('base64')}?=`;
+    const fromNameHeader = `=?UTF-8?B?${Buffer.from(`${kit.shopName} (Test)`, 'utf8').toString('base64')}?=`;
+    const htmlBase64 = Buffer.from(compiledHtml, 'utf8')
+      .toString('base64')
+      .replace(/(.{76})/g, '$1\r\n');
+    const mime = [
+      `From: ${fromNameHeader} <${mailbox.email}>`,
+      `To: <${recipient}>`,
+      `Subject: ${subjectHeader}`,
+      'MIME-Version: 1.0',
+      'Content-Type: text/html; charset=UTF-8',
+      'Content-Transfer-Encoding: base64',
+      '',
+      htmlBase64,
+    ].join('\r\n');
+    const raw = Buffer.from(mime, 'utf8')
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+
+    try {
+      const response = await gmail.users.messages.send({
+        userId: 'me',
+        requestBody: { raw },
+      });
+      return {
+        status: 'sent',
+        provider: 'gmail-internal-test',
+        providerMessageId: response.data.id || null,
+        metadata: {
+          delivered: true,
+          senderMailbox: mailbox.email,
+        },
+      };
+    } catch (err: any) {
+      throw new ServiceUnavailableException(
+        `Trimiterea prin Google Workspace (${mailbox.email}) a eșuat: ${err?.message || 'verifică permisiunea gmail.send în Google Admin DWD'}.`,
+      );
+    }
   }
 
   private async storeBlocked(
