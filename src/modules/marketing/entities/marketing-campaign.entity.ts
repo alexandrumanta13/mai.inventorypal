@@ -66,6 +66,15 @@ export class MarketingCampaign {
   @Column({ type: 'int', unsigned: true, default: 0 })
   snapshotExcludedCount: number;
 
+  @Column({ type: 'json', nullable: true })
+  snapshotSummary: Record<string, unknown>;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  riskySegmentsConfirmedBy: string;
+
+  @Column({ type: 'timestamp', nullable: true })
+  riskySegmentsConfirmedAt: Date;
+
   @Column({ type: 'timestamp', nullable: true })
   dryRunAt: Date;
 

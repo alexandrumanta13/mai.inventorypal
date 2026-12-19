@@ -2,6 +2,8 @@ import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 
 
 export enum MarketingEventType {
   DELIVERY = 'delivery',
+  OPEN = 'open',
+  CLICK = 'click',
   BOUNCE = 'bounce',
   COMPLAINT = 'complaint',
   UNSUBSCRIBE = 'unsubscribe',

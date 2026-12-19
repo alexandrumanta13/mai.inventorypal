@@ -13,10 +13,14 @@ import { MarketingTestSendsService } from './services/marketing-test-sends.servi
 import { MARKETING_TEST_PROVIDER } from './providers/marketing-test-provider';
 import { NoopMarketingTestProvider } from './providers/noop-marketing-test.provider';
 import { MarketingCampaignsController } from './controllers/marketing-campaigns.controller';
+import { MarketingSegmentsController } from './controllers/marketing-segments.controller';
 import { MarketingCampaign } from './entities/marketing-campaign.entity';
 import { MarketingCampaignRecipient } from './entities/marketing-campaign-recipient.entity';
 import { MarketingDeliveryAttempt } from './entities/marketing-delivery-attempt.entity';
+import { MarketingSegment } from './entities/marketing-segment.entity';
+import { MarketingSegmentMember } from './entities/marketing-segment-member.entity';
 import { MarketingCampaignsService } from './services/marketing-campaigns.service';
+import { MarketingSegmentsService } from './services/marketing-segments.service';
 import { Email } from '@modules/emails/entities/email.entity';
 import { Domain } from '@modules/domains/entities/domain.entity';
 import { MarketingEventsController } from './controllers/marketing-events.controller';
@@ -54,6 +58,8 @@ import { MarketingShopConsentService } from './services/marketing-shop-consent.s
     MarketingCustomerRecoveryEvent,
     MarketingDeliveryAttempt,
     MarketingEvent,
+    MarketingSegment,
+    MarketingSegmentMember,
     MarketingTestSend,
     MarketingTemplate,
     MarketingTemplateVersion,
@@ -63,6 +69,7 @@ import { MarketingShopConsentService } from './services/marketing-shop-consent.s
     MarketingTemplatesController,
     MarketingAssetsController,
     MarketingCampaignsController,
+    MarketingSegmentsController,
     MarketingConsentController,
     MarketingCustomerRecoveryController,
     MarketingShopConsentController,
@@ -72,6 +79,7 @@ import { MarketingShopConsentService } from './services/marketing-shop-consent.s
   ],
   providers: [
     MarketingCampaignsService,
+    MarketingSegmentsService,
     MarketingConsentService,
     MarketingCustomerRecoveryService,
     MarketingShopConsentService,
@@ -96,6 +104,7 @@ import { MarketingShopConsentService } from './services/marketing-shop-consent.s
   exports: [
     MarketingTemplatesService,
     MarketingCampaignsService,
+    MarketingSegmentsService,
     MarketingConsentService,
     MarketingCustomerRecoveryService,
     MarketingEventsService,

@@ -862,12 +862,22 @@ export class InventoryPalImportService {
       });
 
       if (localDomain) {
+        const existingOrderSource = this.emailSourceRepository?.findOne
+          ? await this.emailSourceRepository.findOne({
+            where: {
+              sourceType: ImportSourceType.INVENTORYPAL_ORDER,
+              sourceIdentifier,
+            },
+          })
+          : null;
         await this.customersService.associateWithDomain(customer.id, localDomain.id, {
           woocommerceCustomerId: row.woocommerceOrderId?.toString(),
           orderCount: Number(row.orderCount || 1),
           totalSpent: Number(row.totalSpent ?? row.total ?? 0),
           firstOrderDate: this.toDate(row.firstOrderDate || row.dateCreated),
           lastOrderDate: this.toDate(row.lastOrderDate || row.dateCreated),
+          isNewOrderIncrement: !existingOrderSource,
+          singleOrderTotal: Number(row.total ?? 0),
         });
       }
 
@@ -1754,19 +1764,30 @@ export class InventoryPalImportService {
           aggregateRows.lastOrderDate
         FROM (
           SELECT
-            LOWER(TRIM(customerEmail)) AS normalizedEmail,
-            authorizedDomainId,
-            MAX(id) AS latestOrderId,
+            LOWER(TRIM(o.customerEmail)) AS normalizedEmail,
+            o.authorizedDomainId,
+            MAX(o.id) AS latestOrderId,
             COUNT(*) AS orderCount,
-            SUM(CAST(total AS DECIMAL(12,2))) AS totalSpent,
-            MIN(dateCreated) AS firstOrderDate,
-            MAX(dateCreated) AS lastOrderDate
-          FROM \`order\`
-          WHERE orderType = 'order'
-            AND customerEmail IS NOT NULL
-            AND customerEmail != ''
-            AND dateCreated >= DATE_SUB(NOW(), INTERVAL ? DAY)
-          GROUP BY LOWER(TRIM(customerEmail)), authorizedDomainId
+            SUM(CAST(o.total AS DECIMAL(12,2))) AS totalSpent,
+            MIN(COALESCE(o.dateCreated, o.createdAt)) AS firstOrderDate,
+            MAX(COALESCE(o.dateCreated, o.createdAt)) AS lastOrderDate
+          FROM \`order\` o
+          INNER JOIN (
+            SELECT DISTINCT
+              LOWER(TRIM(customerEmail)) AS normalizedEmail,
+              authorizedDomainId
+            FROM \`order\`
+            WHERE orderType = 'order'
+              AND customerEmail IS NOT NULL
+              AND customerEmail != ''
+              AND COALESCE(dateCreated, createdAt) >= DATE_SUB(NOW(), INTERVAL ? DAY)
+          ) recentPairs
+            ON recentPairs.normalizedEmail = LOWER(TRIM(o.customerEmail))
+           AND recentPairs.authorizedDomainId = o.authorizedDomainId
+          WHERE o.orderType = 'order'
+            AND o.customerEmail IS NOT NULL
+            AND o.customerEmail != ''
+          GROUP BY LOWER(TRIM(o.customerEmail)), o.authorizedDomainId
         ) aggregateRows
         INNER JOIN \`order\` latest ON latest.id = aggregateRows.latestOrderId
         LEFT JOIN authorized_domains ad ON ad.id = latest.authorizedDomainId

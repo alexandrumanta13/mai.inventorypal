@@ -256,7 +256,7 @@ export class CustomersService {
   }
 
   /**
-   * Associate customer with domain
+   * Associate customer with domain and roll up global order totals onto customers
    */
   async associateWithDomain(
     customerId: number,
@@ -267,34 +267,64 @@ export class CustomersService {
       totalSpent?: number;
       firstOrderDate?: Date;
       lastOrderDate?: Date;
+      isNewOrderIncrement?: boolean;
+      singleOrderTotal?: number;
     }
   ): Promise<CustomerDomain> {
-    // Check if association exists
     let customerDomain = await this.customerDomainRepository.findOne({
       where: { customer_id: customerId, domain_id: domainId },
     });
 
     if (customerDomain) {
-      // Update existing association
+      const prevCount = Number(customerDomain.order_count || 0);
+      const incomingCount = data?.orderCount !== undefined ? Number(data.orderCount || 0) : undefined;
+      let nextOrderCount = prevCount;
+      if (incomingCount !== undefined) {
+        if (incomingCount > prevCount) {
+          nextOrderCount = incomingCount;
+        } else if (data?.isNewOrderIncrement) {
+          nextOrderCount = prevCount + 1;
+        }
+      }
+
+      const prevSpent = Number(customerDomain.total_spent || 0);
+      const incomingSpent = data?.totalSpent !== undefined ? Number(data.totalSpent || 0) : undefined;
+      let nextTotalSpent = prevSpent;
+      if (incomingSpent !== undefined) {
+        if (incomingSpent > prevSpent) {
+          nextTotalSpent = Number(incomingSpent.toFixed(2));
+        } else if (data?.isNewOrderIncrement && data?.singleOrderTotal) {
+          nextTotalSpent = Number((prevSpent + Number(data.singleOrderTotal || 0)).toFixed(2));
+        }
+      }
+
+      const nextFirstOrderDate = this.pickEarlierDate(
+        customerDomain.first_order_date,
+        data?.firstOrderDate,
+      );
+      const nextLastOrderDate = this.pickLaterDate(
+        customerDomain.last_order_date,
+        data?.lastOrderDate,
+      );
+
       await this.customerDomainRepository.update(customerDomain.id, {
         woocommerce_customer_id: data?.woocommerceCustomerId || customerDomain.woocommerce_customer_id,
-        order_count: data?.orderCount || customerDomain.order_count,
-        total_spent: data?.totalSpent || customerDomain.total_spent,
-        first_order_date: data?.firstOrderDate || customerDomain.first_order_date,
-        last_order_date: data?.lastOrderDate || customerDomain.last_order_date,
+        order_count: nextOrderCount,
+        total_spent: nextTotalSpent,
+        first_order_date: nextFirstOrderDate,
+        last_order_date: nextLastOrderDate,
       });
 
       customerDomain = await this.customerDomainRepository.findOne({
         where: { id: customerDomain.id },
       });
     } else {
-      // Create new association
       const newCustomerDomain = this.customerDomainRepository.create({
         customer_id: customerId,
         domain_id: domainId,
         woocommerce_customer_id: data?.woocommerceCustomerId,
-        order_count: data?.orderCount || 0,
-        total_spent: data?.totalSpent || 0,
+        order_count: Number(data?.orderCount || 0),
+        total_spent: Number(Number(data?.totalSpent || 0).toFixed(2)),
         first_order_date: data?.firstOrderDate,
         last_order_date: data?.lastOrderDate,
       });
@@ -302,7 +332,55 @@ export class CustomersService {
       customerDomain = await this.customerDomainRepository.save(newCustomerDomain);
     }
 
+    await this.rollupCustomerOrderMetrics(customerId);
     return customerDomain;
+  }
+
+  private pickEarlierDate(existing?: Date | string | null, incoming?: Date | string | null): Date | null {
+    const a = existing ? new Date(existing) : null;
+    const b = incoming ? new Date(incoming) : null;
+    const aValid = a && !Number.isNaN(a.getTime()) ? a : null;
+    const bValid = b && !Number.isNaN(b.getTime()) ? b : null;
+    if (aValid && bValid) return aValid.getTime() <= bValid.getTime() ? aValid : bValid;
+    return aValid || bValid || null;
+  }
+
+  private pickLaterDate(existing?: Date | string | null, incoming?: Date | string | null): Date | null {
+    const a = existing ? new Date(existing) : null;
+    const b = incoming ? new Date(incoming) : null;
+    const aValid = a && !Number.isNaN(a.getTime()) ? a : null;
+    const bValid = b && !Number.isNaN(b.getTime()) ? b : null;
+    if (aValid && bValid) return aValid.getTime() >= bValid.getTime() ? aValid : bValid;
+    return aValid || bValid || null;
+  }
+
+  private async rollupCustomerOrderMetrics(customerId: number): Promise<void> {
+    if (
+      typeof this.customerDomainRepository?.find !== 'function'
+      || typeof this.customerRepository?.update !== 'function'
+    ) {
+      return;
+    }
+
+    const domainLinks = await this.customerDomainRepository.find({
+      where: { customer_id: customerId },
+    });
+    if (!domainLinks?.length) return;
+
+    let totalOrders = 0;
+    let totalSpent = 0;
+    let maxLastOrderDate: Date | null = null;
+    for (const link of domainLinks) {
+      totalOrders += Number(link.order_count || 0);
+      totalSpent += Number(link.total_spent || 0);
+      maxLastOrderDate = this.pickLaterDate(maxLastOrderDate, link.last_order_date);
+    }
+
+    await this.customerRepository.update(customerId, {
+      total_orders: totalOrders,
+      total_spent: Number(totalSpent.toFixed(2)),
+      ...(maxLastOrderDate ? { last_order_date: maxLastOrderDate } : {}),
+    });
   }
 
   /**
