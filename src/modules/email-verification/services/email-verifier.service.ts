@@ -202,6 +202,37 @@ export class EmailVerifierService {
         return typoResult;
       }
 
+      const recentOrderProofDate = await this.findRecentTransactionalOrderProofDate(normalizedEmail);
+      if (recentOrderProofDate) {
+        const provenResult = this.createResult(
+          normalizedEmail,
+          VerificationStatus.VALID,
+          85,
+          syntaxResult.isValid,
+          dnsResult.isValid,
+          true,
+          filterResult.isDisposable,
+          filterResult.isRoleBased,
+          undefined,
+          {
+            syntax: syntaxResult,
+            dns: dnsResult,
+            smtp: {
+              isValid: true,
+              isValidMailbox: true,
+              skippedPort25: true,
+              provenByRecentOrder: true,
+              lastOrderDate: recentOrderProofDate,
+              reason: 'Transactional order email delivered within last 180 days without bounce',
+            },
+            filter: filterResult,
+          },
+          Date.now() - startTime,
+        );
+        await this.saveVerification(normalizedEmail, provenResult);
+        return provenResult;
+      }
+
       smtpExternalReviewReason = 'port25_disabled_zerobounce_required';
       smtpResult = {
         isValid: false,
@@ -729,6 +760,40 @@ export class EmailVerifierService {
 
   private isSmtpProbingEnabled(): boolean {
     return process.env.EMAIL_VERIFICATION_SMTP_ENABLED !== 'false';
+  }
+
+  private getTransactionalDeliveryProofDays(): number {
+    const parsed = Number(process.env.EMAIL_TRANSACTIONAL_PROOF_DAYS || 180);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 180;
+  }
+
+  private async findRecentTransactionalOrderProofDate(normalizedEmail: string): Promise<string | null> {
+    const manager = (this.emailRepository as any)?.manager;
+    if (!manager || typeof manager.query !== 'function') {
+      return null;
+    }
+    try {
+      const rows = await manager.query(
+        `SELECT MAX(cd.last_order_date) AS maxLastOrderDate
+         FROM emails e
+         JOIN customer_domains cd ON cd.customer_id = e.customer_id
+         WHERE e.email = ?
+           AND e.customer_id IS NOT NULL
+           AND COALESCE(e.hasTypo, 0) = 0
+           AND (e.acquisitionSource IS NULL OR e.acquisitionSource NOT LIKE '%typo%')
+           AND (e.gmailCategory IS NULL OR e.gmailCategory NOT IN ('bounce', 'unsubscribe', 'abuse'))
+           AND cd.order_count > 0
+           AND cd.last_order_date >= DATE_SUB(CURDATE(), INTERVAL ? DAY)
+         LIMIT 1`,
+        [normalizedEmail, this.getTransactionalDeliveryProofDays()],
+      );
+      const val = rows?.[0]?.maxLastOrderDate;
+      if (!val) return null;
+      return val instanceof Date ? val.toISOString().slice(0, 10) : String(val);
+    } catch (error) {
+      this.logger.warn(`Recent transactional order proof lookup failed for ${normalizedEmail}: ${error.message}`);
+      return null;
+    }
   }
 
   private getSmtpExternalReviewReason(email: string, reason?: string): string | null {

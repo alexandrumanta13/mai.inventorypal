@@ -187,4 +187,66 @@ describe('EmailVerifierService', () => {
       }
     }
   });
+
+  it('marks non-typo customers with a recent order (<=180d) and no bounce as VALID/safe_to_send without ZeroBounce', async () => {
+    const prev = process.env.EMAIL_VERIFICATION_SMTP_ENABLED;
+    process.env.EMAIL_VERIFICATION_SMTP_ENABLED = 'false';
+    try {
+      const emailRepository = {
+        manager: {
+          query: jest.fn().mockResolvedValue([{ maxLastOrderDate: '2026-11-25' }]),
+        },
+        findOne: jest.fn().mockResolvedValue({
+          id: 44,
+          email: 'client.activ@yahoo.com',
+          emailDomain: 'yahoo.com',
+          customerId: 901,
+          hasTypo: false,
+          typoSuggestion: null,
+          typoResolutionStatus: null,
+          gmailCategory: null,
+        }),
+        update: jest.fn().mockResolvedValue({ affected: 1 }),
+      };
+      const historyRepository = { save: jest.fn().mockResolvedValue({ id: 3 }) };
+      const smtpValidator = { validate: jest.fn() };
+      const service = new EmailVerifierService(
+        emailRepository as any,
+        {} as any,
+        historyRepository as any,
+        { validate: jest.fn().mockReturnValue({ isValid: true }) } as any,
+        { validate: jest.fn().mockResolvedValue({ isValid: true }) } as any,
+        smtpValidator as any,
+        {
+          validate: jest.fn().mockReturnValue({
+            isDisposable: false,
+            isRoleBased: false,
+            hasSuggestedCorrection: false,
+            suggestedEmail: null,
+          }),
+        } as any,
+        new SendEligibilityService(),
+      );
+
+      const result = await service.verifyEmail('client.activ@yahoo.com');
+
+      expect(smtpValidator.validate).not.toHaveBeenCalled();
+      expect(result.status).toBe(VerificationStatus.VALID);
+      expect(result.qualityScore).toBe(85);
+      expect(emailRepository.update).toHaveBeenCalledWith(
+        44,
+        expect.objectContaining({
+          verificationStatus: VerificationStatus.VALID,
+          sendEligibility: 'safe_to_send',
+          doNotSendReason: null,
+        }),
+      );
+    } finally {
+      if (prev === undefined) {
+        delete process.env.EMAIL_VERIFICATION_SMTP_ENABLED;
+      } else {
+        process.env.EMAIL_VERIFICATION_SMTP_ENABLED = prev;
+      }
+    }
+  });
 });
