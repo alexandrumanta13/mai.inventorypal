@@ -435,6 +435,22 @@ describe('ZeroBounceValidationService', () => {
       }),
     ]);
   });
+
+  it('includes unlinked accepted typo rows in typo_resolved while skipping already-safe clean targets', async () => {
+    const query = createQueryBuilderMock({ count: 390, rows: [] });
+    emailRepository.createQueryBuilder.mockReturnValue(query);
+    configService.get.mockReturnValue(undefined);
+
+    await service.previewSegment({
+      segment: 'typo_resolved',
+      includeCredits: false,
+    });
+
+    expect(query.andWhere).not.toHaveBeenCalledWith('email.customerId IS NOT NULL');
+    expect(query.andWhere).toHaveBeenCalledWith(
+      expect.stringContaining('cleanEmail.email = email.typoResolvedEmail'),
+    );
+  });
 });
 
 function createQueryBuilderMock(options: { count: number; rows: any[] }) {

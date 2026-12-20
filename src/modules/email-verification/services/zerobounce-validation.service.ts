@@ -540,7 +540,6 @@ export class ZeroBounceValidationService {
     const query = this.emailRepository
       .createQueryBuilder('email')
       .where('email.email IS NOT NULL')
-      .andWhere('email.customerId IS NOT NULL')
       .andWhere('email.email LIKE :emailPattern', { emailPattern: '%@%' })
       .andWhere('(email.lastValidationSource IS NULL OR email.lastValidationSource != :zerobounce)', {
         zerobounce: ExternalValidationProvider.ZEROBOUNCE,
@@ -556,6 +555,10 @@ export class ZeroBounceValidationService {
       )
       .orderBy('email.updatedAt', 'DESC')
       .addOrderBy('email.id', 'DESC');
+
+    if (segment !== 'typo_resolved') {
+      query.andWhere('email.customerId IS NOT NULL');
+    }
 
     if (segment === 'smtp_failed_internal') {
       return query
@@ -576,7 +579,19 @@ export class ZeroBounceValidationService {
         })
         .andWhere('email.sendEligibility = :review', { review: SendEligibility.REVIEW })
         .andWhere('email.typoResolvedEmail IS NOT NULL')
-        .andWhere("TRIM(email.typoResolvedEmail) <> ''");
+        .andWhere("TRIM(email.typoResolvedEmail) <> ''")
+        .andWhere(
+          `NOT EXISTS (
+            SELECT 1
+            FROM emails cleanEmail
+            WHERE cleanEmail.email = email.typoResolvedEmail
+              AND cleanEmail.id <> email.id
+              AND (
+                cleanEmail.sendEligibility = 'safe_to_send'
+                OR cleanEmail.lastValidationSource = :zerobounce
+              )
+          )`,
+        );
     }
 
     return query
