@@ -37,7 +37,10 @@ import {
   evaluateCampaignCircuitBreaker,
   selectDilutedBatch,
 } from './marketing-circuit-breaker.helper';
-import { MarketingTemplateContentService } from './marketing-template-content.service';
+import {
+  MarketingTemplateContentService,
+  sanitizePersonNameValue,
+} from './marketing-template-content.service';
 import { MarketingTrackingService } from './marketing-tracking.service';
 
 @Injectable()
@@ -135,16 +138,23 @@ export class MarketingDeliveryService {
       throw new BadRequestException('Invalid scheduledAt ISO timestamp.');
     }
 
-    campaign.scheduledAt = scheduledAt;
-    campaign.scheduleTimezone = dto.scheduleTimezone?.trim() || 'Europe/Bucharest';
-    campaign.batchSize = dto.batchSize || campaign.batchSize || 250;
-    campaign.batchIntervalSeconds = dto.batchIntervalSeconds || campaign.batchIntervalSeconds || 60;
-    campaign.pausedReason = null;
-    campaign.status = MarketingCampaignStatus.SCHEDULED;
-    campaign.revision += 1;
-    await this.campaignRepository.save(campaign);
+    if (isRehearsal) {
+      if (dto.scheduledAt && scheduledAt.getTime() > Date.now() + 60_000) {
+        throw new BadRequestException(
+          'Proba (rehearsal) rulează doar pe loc și nu poate fi programată pentru o dată viitoare.',
+        );
+      }
 
-    if (isRehearsal && scheduledAt.getTime() <= Date.now() + 5_000) {
+      campaign.isRehearsal = true;
+      campaign.scheduledAt = null;
+      campaign.scheduleTimezone = dto.scheduleTimezone?.trim() || 'Europe/Bucharest';
+      campaign.batchSize = dto.batchSize || campaign.batchSize || 250;
+      campaign.batchIntervalSeconds = dto.batchIntervalSeconds || campaign.batchIntervalSeconds || 60;
+      campaign.pausedReason = null;
+      campaign.status = MarketingCampaignStatus.READY;
+      campaign.revision += 1;
+      await this.campaignRepository.save(campaign);
+
       const batchResult = await this.processNextBatch(campaign.id, {
         limit: campaign.batchSize,
         rehearsal: true,
@@ -157,6 +167,16 @@ export class MarketingDeliveryService {
         rehearsalBatch: batchResult,
       };
     }
+
+    campaign.isRehearsal = false;
+    campaign.scheduledAt = scheduledAt;
+    campaign.scheduleTimezone = dto.scheduleTimezone?.trim() || 'Europe/Bucharest';
+    campaign.batchSize = dto.batchSize || campaign.batchSize || 250;
+    campaign.batchIntervalSeconds = dto.batchIntervalSeconds || campaign.batchIntervalSeconds || 60;
+    campaign.pausedReason = null;
+    campaign.status = MarketingCampaignStatus.SCHEDULED;
+    campaign.revision += 1;
+    await this.campaignRepository.save(campaign);
 
     return {
       campaign: await this.campaignRepository.findOne({
@@ -210,6 +230,7 @@ export class MarketingDeliveryService {
         .where('c.status IN (:...statuses)', {
           statuses: [MarketingCampaignStatus.SCHEDULED, MarketingCampaignStatus.SENDING],
         })
+        .andWhere('(c.isRehearsal IS NULL OR c.isRehearsal = :falseVal)', { falseVal: false })
         .andWhere('(c.scheduledAt IS NULL OR c.scheduledAt <= UTC_TIMESTAMP())')
         .orderBy('c.scheduledAt', 'ASC')
         .take(4)
@@ -337,10 +358,10 @@ export class MarketingDeliveryService {
           r.emailId,
           r.recipientEmail,
           r.customerId,
-          cust.first_name AS firstName,
-          cust.last_name AS lastName,
+          COALESCE(NULLIF(TRIM(cust.first_name), ''), NULLIF(TRIM(em.firstName), '')) AS firstName,
+          COALESCE(NULLIF(TRIM(cust.last_name), ''), NULLIF(TRIM(em.lastName), '')) AS lastName,
           cust.company AS company,
-          cust.city AS city,
+          COALESCE(NULLIF(TRIM(cust.city), ''), NULLIF(TRIM(em.city), '')) AS city,
           COALESCE(store_cd.order_count, cust.total_orders, 0) AS orderCount,
           COALESCE(store_cd.total_spent, cust.total_spent, 0) AS totalSpent,
           COALESCE(store_cd.last_order_date, cust.last_order_date) AS lastOrderDate,
@@ -355,6 +376,7 @@ export class MarketingDeliveryService {
             ELSE 0
           END AS isEngaged
         FROM marketing_campaign_recipients r
+        LEFT JOIN emails em ON em.id = r.emailId
         LEFT JOIN customers cust ON cust.id = r.customerId
         LEFT JOIN customer_domains store_cd
           ON store_cd.customer_id = r.customerId AND store_cd.domain_id = ?
@@ -415,12 +437,14 @@ export class MarketingDeliveryService {
     for (const item of dilution.selected) {
       try {
         const prepared = await this.sesProvider.prepareRecipient(item.id, domainId);
-        const fullName = [item.firstName, item.lastName].filter(Boolean).join(' ').trim();
+        const cleanFirstName = sanitizePersonNameValue(item.firstName);
+        const cleanLastName = sanitizePersonNameValue(item.lastName);
+        const fullName = [cleanFirstName, cleanLastName].filter(Boolean).join(' ').trim();
         const mergeData: Record<string, string> = {
           ...prepared.mergeData,
-          first_name: item.firstName || 'Client',
-          last_name: item.lastName || '',
-          full_name: fullName || 'Client',
+          first_name: cleanFirstName,
+          last_name: cleanLastName,
+          full_name: fullName,
           company: item.company || '',
           city: item.city || '',
           total_orders: String(item.orderCount || 0),

@@ -35,6 +35,45 @@ export interface TemplateContentValidation {
 
 const MERGE_TAG_PATTERN = /{{\s*([a-zA-Z0-9_]+)\s*}}/g;
 const UNSUBSCRIBE_LINK_PATTERN = /<[^>]+\bhref\s*=\s*["'][^"']*{{\s*unsubscribe_url\s*}}[^"']*["'][^>]*>/i;
+const UNFINISHED_PLACEHOLDER_PATTERN = /\[\s*completeaz[aă]\s*:[^\]]*\]/gi;
+const GENERIC_PLACEHOLDER_NAME_PATTERN = /^(?:client|clienta|clientă|customer|guest|vizitator|necunoscut|unknown|-+|\.+)$/i;
+
+export function sanitizePersonNameValue(raw: unknown): string {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed || GENERIC_PLACEHOLDER_NAME_PATTERN.test(trimmed)) {
+    return '';
+  }
+  return trimmed;
+}
+
+function stripEmptyMergeTagWithPunctuation(input: string, key: string): string {
+  let out = input;
+  const tag = `\\{\\{\\s*${key}\\s*\\}\\}`;
+
+  // 1. At start of text, newline, or right after an HTML '>' tag followed by ', ' / '! ' -> strip and capitalize next lowercase letter
+  out = out.replace(
+    new RegExp(`(^|>|\\r?\\n)([ \\t]*)${tag}[ \\t]*[,!:;-]+[ \\t]*(\\p{Ll})?`, 'gu'),
+    (_m, prefix: string, ws: string, firstLower?: string) =>
+      `${prefix}${ws}${firstLower ? firstLower.toUpperCase() : ''}`,
+  );
+
+  // 2. ", {{first_name}}!" -> "!"
+  out = out.replace(new RegExp(`,[ \\t]*${tag}[ \\t]*([!?.:;])`, 'g'), '$1');
+
+  // 3. ", {{first_name}}," -> "," and ", {{first_name}}" before end/newline/tag -> ""
+  out = out.replace(new RegExp(`,[ \\t]*${tag}[ \\t]*,`, 'g'), ',');
+  out = out.replace(new RegExp(`,[ \\t]*${tag}(?=[ \\t]*(?:$|<|\\r?\\n))`, 'g'), '');
+
+  // 4. "Salut {{first_name}}," -> "Salut," and "Salut {{first_name}}!" -> "Salut!"
+  out = out.replace(new RegExp(`[ \\t]+${tag}[ \\t]*([,!?.:;])`, 'g'), '$1');
+
+  // 5. Collapse double spaces around empty tag ("pentru {{first_name}} azi" -> "pentru azi")
+  out = out.replace(new RegExp(`[ \\t]+${tag}[ \\t]+`, 'g'), ' ');
+
+  // 6. Any remaining occurrence -> empty
+  out = out.replace(new RegExp(tag, 'g'), '');
+  return out;
+}
 
 const MERGE_TAGS: MergeTagDefinition[] = [
   {
@@ -245,6 +284,28 @@ export class MarketingTemplateContentService {
       });
     }
 
+    const fieldsToScan: Array<[TemplateContentField, string]> = [
+      ['subject', subject],
+      ['preheader', preheader],
+      ['content', mjmlSource],
+    ];
+    for (const [field, sourceText] of fieldsToScan) {
+      if (!sourceText) continue;
+      const seenPlaceholders = new Set<string>();
+      for (const match of sourceText.matchAll(UNFINISHED_PLACEHOLDER_PATTERN)) {
+        const placeholder = match[0];
+        if (seenPlaceholders.has(placeholder)) continue;
+        seenPlaceholders.add(placeholder);
+        issues.push({
+          code: 'unfinished_placeholder',
+          severity: 'error',
+          field,
+          token: placeholder,
+          message: `Completează textul rămas nefinalizat (${placeholder}) înainte de publicare.`,
+        });
+      }
+    }
+
     let htmlBytes: number | undefined;
     let gmailClippingStatus: 'safe' | 'warning' | 'clipped' | undefined;
     if (typeof input.compiledHtml === 'string' && input.compiledHtml.length > 0) {
@@ -288,15 +349,31 @@ export class MarketingTemplateContentService {
     overrides: Record<string, unknown> = {},
     domainId?: number | null,
   ): string {
+    if (!text) return '';
+    const safeOverrides = overrides || {};
     const storeMap = domainId ? this.storeDefaults(domainId) : {};
-    const values = new Map(
-      MERGE_TAGS.map((tag) => [
-        tag.key,
-        String(overrides[tag.key] ?? storeMap[tag.key] ?? tag.sample),
-      ]),
-    );
+    const personKeys = new Set(['first_name', 'last_name', 'full_name']);
 
-    return (text || '').replace(MERGE_TAG_PATTERN, (token, key: string) => {
+    let working = text;
+    const values = new Map<string, string>();
+
+    for (const tag of MERGE_TAGS) {
+      const hasExplicitOverride = Object.prototype.hasOwnProperty.call(safeOverrides, tag.key);
+      if (hasExplicitOverride) {
+        const raw = safeOverrides[tag.key];
+        const cleanVal = personKeys.has(tag.key)
+          ? sanitizePersonNameValue(raw)
+          : String(raw ?? '').trim();
+        values.set(tag.key, cleanVal);
+        if (cleanVal === '') {
+          working = stripEmptyMergeTagWithPunctuation(working, tag.key);
+        }
+      } else {
+        values.set(tag.key, String(storeMap[tag.key] ?? tag.sample));
+      }
+    }
+
+    return working.replace(MERGE_TAG_PATTERN, (token, key: string) => {
       return values.get(key) ?? token;
     });
   }

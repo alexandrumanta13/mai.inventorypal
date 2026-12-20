@@ -22,9 +22,30 @@ describe('Marketing Studio JSON -> MJML compiler, Brand Kits, Asset upload & Sto
     contentService,
   );
 
-  it('compiles starter Studio documents into strict-valid MJML HTML across all 4 stores', async () => {
+  it('blocks unfinished [completează: ...] starter text until filled, then compiles strict-valid MJML across all 4 stores', async () => {
     for (const kit of STORE_BRAND_KITS) {
       const doc = createStarterStudioDocument(kit, `Campanie ${kit.shopName}`);
+      const rawStarterMjml = compileStudioDocumentToMjml(doc, kit, {
+        title: `Salut de la ${kit.shopName}`,
+        preheader: kit.announcementText,
+      });
+      const starterValidation = contentService.validate({
+        subject: 'Salut, {{first_name}}! Noutăți pe {{shop_name}}',
+        preheader: 'Livrare rapidă din stoc propriu',
+        mjmlSource: rawStarterMjml,
+      });
+      expect(starterValidation.valid).toBe(false);
+      expect(starterValidation.issues).toContainEqual(
+        expect.objectContaining({ code: 'unfinished_placeholder', field: 'content' }),
+      );
+
+      const hero = doc.blocks.find((b) => b.type === 'hero');
+      if (hero && hero.type === 'hero') {
+        hero.headline = 'Confort proaspăt pentru dormitorul tău';
+        hero.surface = 'brand';
+      }
+      doc.theme.headingFont = 'serif';
+
       const mjml = compileStudioDocumentToMjml(doc, kit, {
         title: `Salut de la ${kit.shopName}`,
         preheader: kit.announcementText,
@@ -43,6 +64,7 @@ describe('Marketing Studio JSON -> MJML compiler, Brand Kits, Asset upload & Sto
       expect(compiled.errors).toEqual([]);
       expect(compiled.html).toContain(kit.logoUrl);
       expect(compiled.html).toContain(kit.shopName);
+      expect(compiled.html).toContain('Georgia');
       expect(Buffer.byteLength(compiled.html, 'utf8')).toBeLessThan(85_000);
     }
   });
@@ -51,6 +73,7 @@ describe('Marketing Studio JSON -> MJML compiler, Brand Kits, Asset upload & Sto
     const fbaKit = getBrandKitByDomainId(1);
     const shopifyKit = getBrandKitByDomainId(5);
     const doc = createStarterStudioDocument(fbaKit, 'Oferta Finet Iarna');
+    doc.theme.headingFont = 'serif';
     const prodBlock = doc.blocks.find((b) => b.type === 'products')!;
     if (prodBlock.type === 'products') {
       prodBlock.items = [
@@ -108,6 +131,7 @@ describe('Marketing Studio JSON -> MJML compiler, Brand Kits, Asset upload & Sto
 
     expect(retargeted.domainId).toBe(5);
     expect(retargeted.shopDomain).toBe('depozituldeasternuturi.ro');
+    expect(retargeted.theme.headingFont).toBe('serif');
     const clonedProdBlock = retargeted.blocks.find((b) => b.type === 'products')!;
     expect(clonedProdBlock.type === 'products' && clonedProdBlock.items[0]).toMatchObject({
       title: 'Lenjerie Finet Deluxe — Depozitul de Așternuturi',
@@ -254,7 +278,7 @@ describe('Marketing Studio JSON -> MJML compiler, Brand Kits, Asset upload & Sto
       const mjml = compileStudioDocumentToMjml(doc, kit);
       expect(mjml).toContain(`<mj-column width="${expectedWidth}"`);
       if (cols === 1) {
-        expect(mjml).toContain('width="260px"');
+        expect(mjml).toContain('width="420px"');
       }
 
       const compiled = await templatesService.compile(
@@ -300,11 +324,25 @@ describe('Marketing Studio JSON -> MJML compiler, Brand Kits, Asset upload & Sto
         { label: 'Bumbac Satinat', subtitle: 'Premium', url: kit.shopUrl },
       ],
     });
+    doc.blocks.splice(4, 0, {
+      id: 'blk-txt-img',
+      type: 'text',
+      heading: 'Țesătură densă de Pucioasa',
+      body: 'Plăcută pe piele și rezistentă la spălări repetate.',
+      align: 'left',
+      ctaLabel: 'Descoperă materialul',
+      ctaUrl: kit.shopUrl,
+      imageUrl: 'https://fabricadeasternuturi.ro/wp-content/uploads/detaliu.png',
+      imageAlt: 'Detaliu țesătură',
+      imageSide: 'right',
+    });
 
     const mjml = compileStudioDocumentToMjml(doc, kit);
     expect(mjml).toContain('🔥 Best Seller');
     expect(mjml).toContain('Expiră Duminică la 23:59');
-    expect(mjml).toContain('Lenjerii Finet →');
+    expect(mjml).toContain('Lenjerii Finet');
+    expect(mjml).toContain('direction="rtl"');
+    expect(mjml).toContain('width="42%"');
 
     const compiled = await templatesService.compile(
       contentService.render(mjml, {}, kit.domainId),

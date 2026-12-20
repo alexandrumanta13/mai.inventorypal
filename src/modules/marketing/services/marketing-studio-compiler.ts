@@ -13,6 +13,9 @@ export type StudioBlockType =
   | 'spacer'
   | 'footer';
 
+/** Background of a hero or text block: plain white, the light page tint, or the main colour. */
+export type StudioSurface = 'white' | 'soft' | 'brand';
+
 export interface StudioHeaderBlock {
   id: string;
   type: 'header';
@@ -35,6 +38,8 @@ export interface StudioHeroBlock {
   ctaLabel: string;
   ctaUrl: string;
   align: 'left' | 'center';
+  imagePosition?: 'top' | 'bottom';
+  surface?: StudioSurface;
 }
 
 export interface StudioTextBlock {
@@ -45,6 +50,11 @@ export interface StudioTextBlock {
   align: 'left' | 'center';
   ctaLabel: string;
   ctaUrl: string;
+  surface?: StudioSurface;
+  /** Optional picture beside the text; on phones it sits above it. */
+  imageUrl?: string;
+  imageAlt?: string;
+  imageSide?: 'left' | 'right';
 }
 
 export interface StudioProductItem {
@@ -147,6 +157,7 @@ export interface StudioThemeOverrides {
   accentColor?: string;
   canvasBg?: string;
   textColor?: string;
+  headingFont?: 'sans' | 'serif';
 }
 
 export interface StudioDocument {
@@ -170,30 +181,11 @@ export function isStudioDocument(value: unknown): value is StudioDocument {
   );
 }
 
-function escapeHtml(text: unknown): string {
-  return String(text ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+export function nextBlockId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function escapeAttr(text: unknown): string {
-  return escapeHtml(text).replace(/'/g, '&#39;');
-}
-
-function formatParagraphsHtml(text: string): string {
-  return escapeHtml(text).replace(/\r?\n/g, '<br/>');
-}
-
-function formatPriceRon(price: number): string {
-  const num = Number(price || 0);
-  return Number.isInteger(num)
-    ? `${num} lei`
-    : `${num.toFixed(2).replace('.', ',')} lei`;
-}
-
-function slugifyUtm(value: string): string {
+export function slugifyUtm(value: string): string {
   return (
     String(value || 'newsletter')
       .toLowerCase()
@@ -205,19 +197,109 @@ function slugifyUtm(value: string): string {
   );
 }
 
-export function appendUtmParams(rawUrl: string, utmCampaign: string): string {
-  const trimmed = String(rawUrl || '').trim();
-  if (
-    !trimmed
-    || trimmed.includes('{{unsubscribe_url}}')
-    || !/^https?:\/\//i.test(trimmed)
-    || /[?&]utm_source=/i.test(trimmed)
-  ) {
-    return trimmed;
+export function createBlockOfType(type: StudioBlockType, kit: StoreBrandKit): StudioBlock {
+  switch (type) {
+    case 'header':
+      return {
+        id: nextBlockId('header'),
+        type: 'header',
+        showAnnouncement: true,
+        announcementText: kit.announcementText,
+        logoUrl: kit.logoUrl,
+        logoAlt: kit.logoAlt,
+        logoWidthPx: kit.logoWidthPx,
+        shopUrl: kit.shopUrl,
+      };
+    case 'hero':
+      return {
+        id: nextBlockId('hero'),
+        type: 'hero',
+        eyebrow: '',
+        headline: '[completează: titlul principal]',
+        subheadline: '',
+        imageUrl: '',
+        imageAlt: '',
+        ctaLabel: 'Vezi în magazin',
+        ctaUrl: kit.shopUrl,
+        align: 'center',
+      };
+    case 'urgency':
+      return {
+        id: nextBlockId('urgency'),
+        type: 'urgency',
+        badge: '',
+        headline: '[completează: ce se termină și când]',
+        subtext: '',
+        tone: 'warm',
+      };
+    case 'text':
+      return {
+        id: nextBlockId('text'),
+        type: 'text',
+        heading: '',
+        body: '[completează: textul]',
+        align: 'left',
+        ctaLabel: '',
+        ctaUrl: kit.shopUrl,
+      };
+    case 'products':
+      return {
+        id: nextBlockId('products'),
+        type: 'products',
+        sectionTitle: 'Recomandările noastre',
+        sectionSubtitle: '',
+        columns: 2,
+        ctaLabel: 'Vezi produsul',
+        showDiscountBadge: true,
+        items: [],
+      };
+    case 'categories':
+      return {
+        id: nextBlockId('categories'),
+        type: 'categories',
+        sectionTitle: 'Explorează pe categorii',
+        items: [
+          { label: 'Lenjerii de pat', subtitle: '', url: kit.shopUrl },
+          { label: 'Pilote și perne', subtitle: '', url: kit.shopUrl },
+        ],
+      };
+    case 'coupon':
+      return {
+        id: nextBlockId('coupon'),
+        type: 'coupon',
+        headline: '[completează: ce primește clientul]',
+        code: '',
+        details: 'Scrie codul în coșul de cumpărături. Valabil până la [completează: data].',
+        ctaLabel: 'Folosește voucherul',
+        ctaUrl: kit.shopUrl,
+      };
+    case 'benefits':
+      return {
+        id: nextBlockId('benefits'),
+        type: 'benefits',
+        items: [
+          { ...kit.benefits[0] },
+          { ...kit.benefits[1] },
+          { ...kit.benefits[2] },
+        ],
+      };
+    case 'spacer':
+      return {
+        id: nextBlockId('spacer'),
+        type: 'spacer',
+        heightPx: 24,
+        showDivider: true,
+      };
+    case 'footer':
+      return {
+        id: nextBlockId('footer'),
+        type: 'footer',
+        tagline: kit.footerTagline,
+        contactLine: `Întrebări sau comenzi? Scrie-ne la {{support_email}} sau sună la ${kit.supportPhone}.`,
+        legalNote: 'Primești acest email deoarece ai comandat sau te-ai abonat pe {{shop_name}}.',
+        unsubscribeLabel: 'Nu mai vreau aceste emailuri',
+      };
   }
-  const campaignSlug = slugifyUtm(utmCampaign);
-  const sep = trimmed.includes('?') ? '&' : '?';
-  return `${trimmed}${sep}utm_source=mailpal&utm_medium=email&utm_campaign=${encodeURIComponent(campaignSlug)}`;
 }
 
 export function createStarterStudioDocument(
@@ -236,56 +318,11 @@ export function createStarterStudioDocument(
       textColor: kit.textColor,
     },
     blocks: [
-      {
-        id: 'blk-header',
-        type: 'header',
-        showAnnouncement: true,
-        announcementText: kit.announcementText,
-        logoUrl: kit.logoUrl,
-        logoAlt: kit.logoAlt,
-        logoWidthPx: kit.logoWidthPx,
-        shopUrl: kit.shopUrl,
-      },
-      {
-        id: 'blk-hero',
-        type: 'hero',
-        eyebrow: 'SELECȚIE NOUĂ ÎN STOC',
-        headline: 'Confort proaspăt pentru dormitorul tău',
-        subheadline:
-          'Salut, {{first_name}}! Am pregătit modele noi cu livrare rapidă direct din depozitul {{shop_name}}.',
-        imageUrl: '',
-        imageAlt: kit.shopName,
-        ctaLabel: 'Descoperă noutățile',
-        ctaUrl: kit.shopUrl,
-        align: 'center',
-      },
-      {
-        id: 'blk-products',
-        type: 'products',
-        sectionTitle: 'Cele mai căutate modele',
-        sectionSubtitle: 'Stoc verificat în depozit · Livrare 24–48h',
-        columns: 2,
-        ctaLabel: 'Vezi produsul',
-        showDiscountBadge: true,
-        items: [],
-      },
-      {
-        id: 'blk-benefits',
-        type: 'benefits',
-        items: [
-          { ...kit.benefits[0] },
-          { ...kit.benefits[1] },
-          { ...kit.benefits[2] },
-        ],
-      },
-      {
-        id: 'blk-footer',
-        type: 'footer',
-        tagline: kit.footerTagline,
-        contactLine: `Întrebări sau comenzi telefonice? Scrie-ne la {{support_email}} sau sună la ${kit.supportPhone}.`,
-        legalNote: 'Primești acest mesaj deoarece ai interacționat cu magazinul {{shop_name}}.',
-        unsubscribeLabel: 'Dezabonare cu un click',
-      },
+      createBlockOfType('header', kit),
+      createBlockOfType('hero', kit),
+      createBlockOfType('products', kit),
+      createBlockOfType('benefits', kit),
+      createBlockOfType('footer', kit),
     ],
   };
 }
@@ -302,6 +339,136 @@ export function extractProductSkusFromStudioDoc(doc: unknown): string[] {
     }
   }
   return Array.from(skus);
+}
+
+function escapeHtml(text: unknown): string {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function escapeAttr(text: unknown): string {
+  return escapeHtml(text).replace(/'/g, '&#39;');
+}
+
+function formatParagraphsHtml(text: string): string {
+  return escapeHtml(text).replace(/\r?\n/g, '<br/>');
+}
+
+export function formatPriceRon(price: number): string {
+  const num = Number(price || 0);
+  return Number.isInteger(num)
+    ? `${num} lei`
+    : `${num.toFixed(2).replace('.', ',')} lei`;
+}
+
+// ---- Colours. Every text colour goes through ink(), so no theme can produce unreadable text. ----
+
+function rgb(hex: string): number[] {
+  const clean = /^#[0-9a-f]{6}$/i.test(hex || '') ? hex.slice(1) : '000000';
+  return [0, 2, 4].map((i) => parseInt(clean.slice(i, i + 2), 16));
+}
+
+/** WCAG contrast ratio between two #rrggbb colours. */
+export function contrast(a: string, b: string): number {
+  const luminance = (hex: string) => {
+    const [r, g, bl] = rgb(hex).map((v) => {
+      const c = v / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** The wanted colour if it reads well on this background (4.5:1), otherwise white or near black. */
+export function ink(wanted: string, background: string): string {
+  if (contrast(wanted, background) >= 4.5) return wanted;
+  return contrast('#ffffff', background) >= contrast('#111111', background) ? '#ffffff' : '#111111';
+}
+
+function mix(a: string, b: string, share: number): string {
+  const [x, y] = [rgb(a), rgb(b)];
+  return `#${x.map((v, i) => Math.round(v + (y[i] - v) * share).toString(16).padStart(2, '0')).join('')}`;
+}
+
+export interface SurfaceColors {
+  bg: string;
+  text: string;
+  muted: string;
+  highlight: string;
+  buttonBg: string;
+  buttonText: string;
+}
+
+export interface EmailColors {
+  primary: string;
+  onPrimary: string;
+  canvas: string;
+  white: SurfaceColors;
+  soft: SurfaceColors;
+  brand: SurfaceColors;
+  /** Main colour used as text on white. */
+  primaryText: string;
+  headingFont: string;
+}
+
+const SANS = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+const SERIF = "Georgia, 'Times New Roman', serif";
+
+/** Shared by the sent email and by the editor canvas, so both show the same colours. */
+export function emailColors(doc: StudioDocument, kit: StoreBrandKit): EmailColors {
+  const primary = doc.theme?.primaryColor || kit.primaryColor;
+  const accent = doc.theme?.accentColor || kit.accentColor;
+  const canvas = doc.theme?.canvasBg || kit.canvasBg;
+  const text = doc.theme?.textColor || kit.textColor;
+  const on = (bg: string): SurfaceColors => {
+    const body = ink(text, bg);
+    return {
+      bg,
+      text: body,
+      muted: ink(mix(body, bg, 0.22), bg),
+      highlight: ink(accent, bg),
+      buttonBg: accent,
+      buttonText: ink('#ffffff', accent),
+    };
+  };
+  const brand = on(primary);
+  return {
+    primary,
+    onPrimary: ink('#ffffff', primary),
+    canvas,
+    white: on('#ffffff'),
+    soft: on(canvas),
+    brand: {
+      ...brand,
+      text: ink('#ffffff', primary),
+      muted: ink('#ffffff', primary),
+      highlight: ink('#ffffff', primary),
+      buttonBg: '#ffffff',
+      buttonText: ink(primary, '#ffffff'),
+    },
+    primaryText: ink(primary, '#ffffff'),
+    headingFont: doc.theme?.headingFont === 'serif' ? SERIF : SANS,
+  };
+}
+
+export function appendUtmParams(rawUrl: string, utmCampaign: string): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (
+    !trimmed
+    || trimmed.includes('{{unsubscribe_url}}')
+    || !/^https?:\/\//i.test(trimmed)
+    || /[?&]utm_source=/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  const campaignSlug = slugifyUtm(utmCampaign);
+  const sep = trimmed.includes('?') ? '&' : '?';
+  return `${trimmed}${sep}utm_source=mailpal&utm_medium=email&utm_campaign=${encodeURIComponent(campaignSlug)}`;
 }
 
 export function buildCanonicalStoreProductUrl(
@@ -347,6 +514,7 @@ export function retargetStudioDocToStore(
     accentColor: targetKit.accentColor,
     canvasBg: targetKit.canvasBg,
     textColor: targetKit.textColor,
+    ...(doc.theme?.headingFont ? { headingFont: doc.theme.headingFont } : {}),
   };
 
   cloned.blocks = cloned.blocks.map((block) => {
@@ -440,7 +608,7 @@ export function retargetStudioDocToStore(
       return {
         ...block,
         tagline: targetKit.footerTagline,
-        contactLine: `Întrebări sau comenzi telefonice? Scrie-ne la {{support_email}} sau sună la ${targetKit.supportPhone}.`,
+        contactLine: `Întrebări sau comenzi? Scrie-ne la {{support_email}} sau sună la ${targetKit.supportPhone}.`,
       };
     }
 
@@ -450,18 +618,52 @@ export function retargetStudioDocToStore(
   return cloned;
 }
 
+export const SALE_COLOR = '#b3261e';
+export const WARM = { bg: '#fff4e5', border: '#f0b97a', text: '#7a3209' };
+
+export function isReduced(item: Pick<StudioProductItem, 'salePrice' | 'regularPrice'>): boolean {
+  return Number(item.salePrice) > 0 && Number(item.salePrice) < Number(item.regularPrice);
+}
+
+/**
+ * Sizes are chosen for readers over 40, mostly on phones: body text 17px, nothing under 14px,
+ * buttons at least 48px high, two products per row at most unless the author asks for three.
+ */
 export function compileStudioDocumentToMjml(
   doc: StudioDocument,
   kitOverride?: StoreBrandKit,
   options: { preheader?: string; title?: string } = {},
 ): string {
   const kit = kitOverride || getBrandKitByDomainId(doc.domainId);
-  const primaryColor = doc.theme?.primaryColor || kit.primaryColor;
-  const accentColor = doc.theme?.accentColor || kit.accentColor;
-  const canvasBg = doc.theme?.canvasBg || kit.canvasBg;
-  const textColor = doc.theme?.textColor || kit.textColor;
-  const mutedColor = kit.mutedTextColor;
-  const utmCampaign = doc.utmCampaign || 'newsletter';
+  const c = emailColors(doc, kit);
+  const utm = doc.utmCampaign || 'newsletter';
+  const link = (url: string) => escapeAttr(appendUtmParams(url, utm));
+  const at = escapeAttr;
+
+  const text = (
+    html: string,
+    o: { size: number; line: number; color: string; pad: string; align?: string; bold?: boolean; font?: string },
+  ) =>
+    `<mj-text align="${o.align || 'center'}" color="${at(o.color)}" font-size="${o.size}px" line-height="${o.line}px"${o.bold ? ' font-weight="700"' : ''}${o.font ? ` font-family="${at(o.font)}"` : ''} padding="${o.pad}">${html}</mj-text>`;
+  const heading = (
+    level: 1 | 2,
+    value: string,
+    o: { size: number; line: number; color: string; pad: string; align?: string },
+  ) =>
+    text(
+      `<h${level} style="margin:0;font-size:inherit;line-height:inherit;font-weight:700;">${formatParagraphsHtml(value)}</h${level}>`,
+      { ...o, bold: true, font: c.headingFont },
+    );
+  const button = (label: string, url: string, colors: SurfaceColors, align = 'center', pad = '0') =>
+    `<mj-button align="${align}" background-color="${at(colors.buttonBg)}" color="${at(colors.buttonText)}" font-size="17px" line-height="22px" font-weight="700" border-radius="8px" inner-padding="14px 28px" href="${link(url)}" padding="${pad}">${escapeHtml(label)}</mj-button>`;
+  const section = (body: string, background: string, pad: string) => `
+    <mj-section background-color="${at(background)}" padding="${pad}">
+      ${body}
+    </mj-section>`;
+  const column = (parts: string[], attrs = '') =>
+    `<mj-column${attrs}>
+        ${parts.filter(Boolean).join('\n        ')}
+      </mj-column>`;
 
   const sections: string[] = [];
   let hasFooterUnsubscribe = false;
@@ -469,329 +671,331 @@ export function compileStudioDocumentToMjml(
   for (const block of doc.blocks || []) {
     switch (block.type) {
       case 'header': {
-        const shopHref = escapeAttr(appendUtmParams(block.shopUrl || kit.shopUrl, utmCampaign));
         if (block.showAnnouncement && block.announcementText?.trim()) {
-          sections.push(`
-    <mj-section background-color="${escapeAttr(primaryColor)}" padding="8px 16px">
-      <mj-column>
-        <mj-text align="center" color="#ffffff" font-size="12px" font-weight="600" line-height="18px" padding="0">
-          ${escapeHtml(block.announcementText)}
-        </mj-text>
-      </mj-column>
-    </mj-section>`);
+          sections.push(
+            section(
+              column([
+                text(escapeHtml(block.announcementText), { size: 15, line: 21, color: c.onPrimary, pad: '0' }),
+              ]),
+              c.primary,
+              '10px 20px',
+            ),
+          );
         }
-        sections.push(`
-    <mj-section background-color="#ffffff" padding="20px 24px 16px" border-bottom="1px solid #edf1f5">
-      <mj-column>
-        <mj-image src="${escapeAttr(block.logoUrl || kit.logoUrl)}" alt="${escapeAttr(block.logoAlt || kit.logoAlt)}" width="${Math.max(90, Math.min(280, Number(block.logoWidthPx || kit.logoWidthPx)))}px" href="${shopHref}" padding="0" />
-      </mj-column>
-    </mj-section>`);
+        const width = Math.max(90, Math.min(280, Number(block.logoWidthPx || kit.logoWidthPx)));
+        sections.push(
+          section(
+            column([
+              `<mj-image src="${at(block.logoUrl || kit.logoUrl)}" alt="${at(block.logoAlt || kit.logoAlt)}" width="${width}px" href="${link(block.shopUrl || kit.shopUrl)}" padding="0" />`,
+            ]),
+            '#ffffff',
+            '22px 24px 18px',
+          ),
+        );
         break;
       }
 
       case 'hero': {
+        const s = c[block.surface || 'white'] || c.white;
         const align = block.align === 'left' ? 'left' : 'center';
-        const ctaHref = escapeAttr(appendUtmParams(block.ctaUrl || kit.shopUrl, utmCampaign));
-        const heroParts: string[] = [];
-        if (block.imageUrl?.trim()) {
-          heroParts.push(
-            `<mj-image src="${escapeAttr(block.imageUrl)}" alt="${escapeAttr(block.imageAlt || block.headline)}" href="${ctaHref}" border-radius="8px" padding="0 0 18px 0" />`,
-          );
-        }
-        if (block.eyebrow?.trim()) {
-          heroParts.push(
-            `<mj-text align="${align}" color="${escapeAttr(accentColor)}" font-size="12px" font-weight="700" letter-spacing="1px" padding="0 0 8px 0">${escapeHtml(block.eyebrow)}</mj-text>`,
-          );
-        }
-        if (block.headline?.trim()) {
-          heroParts.push(
-            `<mj-text align="${align}" color="${escapeAttr(textColor)}" font-size="26px" font-weight="700" line-height="34px" padding="0 0 12px 0">${escapeHtml(block.headline)}</mj-text>`,
-          );
-        }
-        if (block.subheadline?.trim()) {
-          heroParts.push(
-            `<mj-text align="${align}" color="${escapeAttr(mutedColor)}" font-size="16px" line-height="24px" padding="0 0 20px 0">${formatParagraphsHtml(block.subheadline)}</mj-text>`,
-          );
-        }
-        if (block.ctaLabel?.trim()) {
-          heroParts.push(
-            `<mj-button align="${align}" background-color="${escapeAttr(accentColor)}" color="#ffffff" font-size="15px" font-weight="700" border-radius="6px" inner-padding="13px 26px" href="${ctaHref}" padding="0">${escapeHtml(block.ctaLabel)}</mj-button>`,
-          );
-        }
-        sections.push(`
-    <mj-section background-color="#ffffff" padding="28px 24px">
-      <mj-column>
-        ${heroParts.join('\n        ')}
-      </mj-column>
-    </mj-section>`);
+        const url = block.ctaUrl || kit.shopUrl;
+        const below = block.imagePosition === 'bottom';
+        const image = block.imageUrl?.trim()
+          ? `<mj-image src="${at(block.imageUrl)}" alt="${at(block.imageAlt || block.headline)}" href="${link(url)}" border-radius="8px" padding="${below ? '26px 0 0' : '0 0 24px'}" />`
+          : '';
+        sections.push(
+          section(
+            column([
+              below ? '' : image,
+              block.eyebrow?.trim()
+                ? text(escapeHtml(block.eyebrow), { size: 16, line: 22, color: s.highlight, pad: '0 0 8px', align, bold: true })
+                : '',
+              block.headline?.trim()
+                ? heading(1, block.headline, { size: 32, line: 40, color: s.text, pad: '0 0 14px', align })
+                : '',
+              block.subheadline?.trim()
+                ? text(formatParagraphsHtml(block.subheadline), { size: 18, line: 28, color: s.muted, pad: '0 0 24px', align })
+                : '',
+              block.ctaLabel?.trim() ? button(block.ctaLabel, url, s, align) : '',
+              below ? image : '',
+            ]),
+            s.bg,
+            '32px 24px',
+          ),
+        );
         break;
       }
 
       case 'text': {
+        const s = c[block.surface || 'white'] || c.white;
         const align = block.align === 'center' ? 'center' : 'left';
-        const parts: string[] = [];
-        if (block.heading?.trim()) {
-          parts.push(
-            `<mj-text align="${align}" color="${escapeAttr(textColor)}" font-size="20px" font-weight="700" line-height="28px" padding="0 0 10px 0">${escapeHtml(block.heading)}</mj-text>`,
+        const hasButton = Boolean(block.ctaLabel?.trim() && block.ctaUrl?.trim());
+        const beside = Boolean(block.imageUrl?.trim());
+        const copy = column(
+          [
+            block.heading?.trim()
+              ? heading(2, block.heading, { size: 24, line: 32, color: s.text, pad: '0 0 10px', align })
+              : '',
+            block.body?.trim()
+              ? text(formatParagraphsHtml(block.body), { size: 17, line: 28, color: s.text, pad: hasButton ? '0 0 20px' : '0', align })
+              : '',
+            hasButton ? button(block.ctaLabel, block.ctaUrl, s, align) : '',
+          ],
+          beside ? ' width="58%" vertical-align="middle" padding="8px 12px"' : '',
+        );
+        if (beside) {
+          const picture = column(
+            [
+              `<mj-image fluid-on-mobile="true" src="${at(block.imageUrl)}" alt="${at(block.imageAlt || block.heading)}"${hasButton ? ` href="${link(block.ctaUrl)}"` : ''} border-radius="8px" padding="0" />`,
+            ],
+            ' width="42%" vertical-align="middle" padding="8px 12px"',
           );
-        }
-        if (block.body?.trim()) {
-          parts.push(
-            `<mj-text align="${align}" color="${escapeAttr(textColor)}" font-size="15px" line-height="24px" padding="0 0 ${block.ctaLabel?.trim() ? '16px' : '0'} 0">${formatParagraphsHtml(block.body)}</mj-text>`,
+          // The picture comes first in the code, so phones always show it above its text.
+          sections.push(
+            section(`${picture}\n      ${copy}`, s.bg, '12px 16px')
+              .replace('<mj-section', `<mj-section${block.imageSide === 'right' ? ' direction="rtl"' : ''}`),
           );
+        } else {
+          sections.push(section(copy, s.bg, '24px 28px'));
         }
-        if (block.ctaLabel?.trim() && block.ctaUrl?.trim()) {
-          parts.push(
-            `<mj-button align="${align}" background-color="${escapeAttr(accentColor)}" color="#ffffff" font-size="14px" font-weight="700" border-radius="6px" href="${escapeAttr(appendUtmParams(block.ctaUrl, utmCampaign))}" padding="0">${escapeHtml(block.ctaLabel)}</mj-button>`,
-          );
-        }
-        sections.push(`
-    <mj-section background-color="#ffffff" padding="20px 24px">
-      <mj-column>
-        ${parts.join('\n        ')}
-      </mj-column>
-    </mj-section>`);
         break;
       }
 
       case 'products': {
+        const items = block.items || [];
+        // An empty grid sends nothing; the editor and the publish check tell the author.
+        if (!items.length) break;
         const cols = [1, 2, 3].includes(Number(block.columns)) ? Number(block.columns) : 2;
-        const colWidth = cols === 1 ? '100%' : cols === 2 ? '50%' : '33.33%';
-        const colPad = cols === 1 ? '10px 24px' : cols === 3 ? '6px' : '8px';
-        const titleSize = cols === 1 ? '16px' : cols === 3 ? '12px' : '14px';
-        const titleLine = cols === 1 ? '22px' : cols === 3 ? '17px' : '20px';
-        const priceSize = cols === 1 ? '20px' : cols === 3 ? '15px' : '18px';
-        const oldPriceSize = cols === 3 ? '11px' : '13px';
-        const btnFontSize = cols === 3 ? '12px' : '13px';
-        const btnInnerPad = cols === 1 ? '11px 22px' : cols === 3 ? '8px 12px' : '10px 18px';
-        const imgWidthAttr = cols === 1 ? ' width="260px"' : '';
+        const size =
+          cols === 1
+            ? { title: 20, line: 28, price: 26, old: 18 }
+            : cols === 2
+              ? { title: 17, line: 24, price: 23, old: 16 }
+              : { title: 15, line: 21, price: 19, old: 14 };
 
         if (block.sectionTitle?.trim() || block.sectionSubtitle?.trim()) {
-          sections.push(`
-    <mj-section background-color="#ffffff" padding="24px 24px 8px">
-      <mj-column>
-        ${block.sectionTitle?.trim() ? `<mj-text align="center" color="${escapeAttr(textColor)}" font-size="21px" font-weight="700" line-height="28px" padding="0 0 4px 0">${escapeHtml(block.sectionTitle)}</mj-text>` : ''}
-        ${block.sectionSubtitle?.trim() ? `<mj-text align="center" color="${escapeAttr(mutedColor)}" font-size="13px" line-height="20px" padding="0">${escapeHtml(block.sectionSubtitle)}</mj-text>` : ''}
-      </mj-column>
-    </mj-section>`);
-        }
-
-        const items = block.items || [];
-        if (!items.length) {
-          sections.push(`
-    <mj-section background-color="#ffffff" padding="12px 24px 24px">
-      <mj-column>
-        <mj-text align="center" color="${escapeAttr(mutedColor)}" font-size="14px" padding="16px">Selectează produse din catalogul SuppliKit pentru această secțiune.</mj-text>
-      </mj-column>
-    </mj-section>`);
-          break;
+          sections.push(
+            section(
+              column([
+                block.sectionTitle?.trim()
+                  ? heading(2, block.sectionTitle, { size: 24, line: 32, color: c.white.text, pad: '0 0 4px' })
+                  : '',
+                block.sectionSubtitle?.trim()
+                  ? text(escapeHtml(block.sectionSubtitle), { size: 16, line: 24, color: c.white.muted, pad: '0' })
+                  : '',
+              ]),
+              '#ffffff',
+              '28px 24px 8px',
+            ),
+          );
         }
 
         for (let i = 0; i < items.length; i += cols) {
-          const rowItems = items.slice(i, i + cols);
-          const colMarkup = rowItems
-            .map((item) => {
-              const prodHref = escapeAttr(
-                appendUtmParams(
-                  item.productUrl || buildCanonicalStoreProductUrl(kit, item.slug, item.sku),
-                  utmCampaign,
-                ),
-              );
-              const hasDiscount =
-                item.salePrice !== null
-                && item.salePrice !== undefined
-                && Number(item.salePrice) > 0
-                && Number(item.salePrice) < Number(item.regularPrice);
-              const priceHtml = hasDiscount
-                ? `<span style="text-decoration:line-through;color:#94a3b8;font-size:${oldPriceSize};margin-right:6px;">${escapeHtml(formatPriceRon(item.regularPrice))}</span><strong style="color:#dc2626;font-size:${priceSize};">${escapeHtml(formatPriceRon(Number(item.salePrice)))}</strong>`
-                : `<strong style="color:${escapeAttr(primaryColor)};font-size:${priceSize};">${escapeHtml(formatPriceRon(item.regularPrice))}</strong>`;
-              const customTag = item.customBadge?.trim();
-              const badgePills: string[] = [];
-              if (customTag) {
-                badgePills.push(
-                  `<span style="display:inline-block;background:${escapeAttr(primaryColor)};color:#ffffff;font-size:10px;font-weight:700;padding:3px 8px;border-radius:99px;margin:0 2px;">${escapeHtml(customTag)}</span>`,
-                );
-              }
-              if (block.showDiscountBadge && hasDiscount && Number(item.discountPercent) >= 5) {
-                badgePills.push(
-                  `<span style="display:inline-block;background:#fee2e2;color:#b91c1c;font-size:11px;font-weight:700;padding:3px 8px;border-radius:99px;margin:0 2px;">-${Math.round(Number(item.discountPercent))}%</span>`,
-                );
-              }
-              const badgeHtml = badgePills.length
-                ? `<mj-text align="center" padding="0 0 6px 0">${badgePills.join(' ')}</mj-text>`
-                : '';
-              const imgHtml = item.imageUrl?.trim()
-                ? `<mj-image${imgWidthAttr} src="${escapeAttr(item.imageUrl)}" alt="${escapeAttr(item.title)}" href="${prodHref}" border-radius="6px" padding="0 0 10px 0" />`
-                : '';
-
-              return `      <mj-column width="${colWidth}" padding="${colPad}">
-        ${imgHtml}
-        ${badgeHtml}
-        <mj-text align="center" color="${escapeAttr(textColor)}" font-size="${titleSize}" font-weight="600" line-height="${titleLine}" padding="0 4px 6px">${escapeHtml(item.title)}</mj-text>
-        <mj-text align="center" line-height="22px" padding="0 0 10px 0">${priceHtml}</mj-text>
-        <mj-button align="center" background-color="${escapeAttr(accentColor)}" color="#ffffff" font-size="${btnFontSize}" font-weight="700" border-radius="6px" inner-padding="${btnInnerPad}" href="${prodHref}" padding="0">${escapeHtml(item.ctaLabel || block.ctaLabel || 'Vezi produsul')}</mj-button>
-      </mj-column>`;
-            })
-            .join('\n');
-
-          sections.push(`
-    <mj-section background-color="#ffffff" padding="8px 16px 20px">
-${colMarkup}
-    </mj-section>`);
+          const row = items.slice(i, i + cols).map((item) => {
+            const url = item.productUrl || buildCanonicalStoreProductUrl(kit, item.slug, item.sku);
+            const reduced = isReduced(item);
+            const price = reduced
+              ? `<span style="text-decoration:line-through;color:${at(c.white.muted)};font-size:${size.old}px;">${escapeHtml(formatPriceRon(item.regularPrice))}</span>&nbsp; <strong style="color:${SALE_COLOR};font-size:${size.price}px;">${escapeHtml(formatPriceRon(Number(item.salePrice)))}</strong>`
+              : `<strong style="color:${at(c.primaryText)};font-size:${size.price}px;">${escapeHtml(formatPriceRon(item.regularPrice))}</strong>`;
+            const pill = (label: string, bg: string, color: string) =>
+              `<span style="display:inline-block;background:${at(bg)};color:${at(color)};font-size:14px;line-height:20px;font-weight:700;padding:3px 10px;border-radius:99px;">${escapeHtml(label)}</span>`;
+            const pills = [
+              item.customBadge?.trim() ? pill(item.customBadge, c.primary, c.onPrimary) : '',
+              block.showDiscountBadge && reduced && Number(item.discountPercent) >= 5
+                ? pill(`-${Math.round(Number(item.discountPercent))}%`, '#fde8e6', SALE_COLOR)
+                : '',
+            ].filter(Boolean);
+            return column(
+              [
+                item.imageUrl?.trim()
+                  ? `<mj-image${cols === 1 ? ' width="420px"' : ''} fluid-on-mobile="true" src="${at(item.imageUrl)}" alt="${at(item.title)}" href="${link(url)}" border-radius="8px" padding="0 0 12px" />`
+                  : '',
+                pills.length
+                  ? `<mj-text align="center" line-height="26px" padding="0 0 6px">${pills.join(' ')}</mj-text>`
+                  : '',
+                text(escapeHtml(item.title), { size: size.title, line: size.line, color: c.white.text, pad: '0 4px 6px', bold: true }),
+                `<mj-text align="center" line-height="32px" padding="0 0 12px">${price}</mj-text>`,
+                button(item.ctaLabel || block.ctaLabel || 'Vezi produsul', url, c.white, 'center', '0 0 12px')
+                  .replace('inner-padding="14px 28px"', `inner-padding="${cols === 3 ? '13px 12px' : '13px 20px'}"`)
+                  .replace('font-size="17px"', `font-size="${cols === 3 ? 15 : 17}px"`),
+              ],
+              ` width="${cols === 1 ? '100%' : cols === 2 ? '50%' : '33.33%'}" padding="${cols === 3 ? '6px' : '8px'}"`,
+            );
+          });
+          sections.push(section(row.join('\n      '), '#ffffff', '10px 16px 14px'));
         }
         break;
       }
 
       case 'urgency': {
-        const isBrand = block.tone === 'brand';
-        const boxBg = isBrand ? primaryColor : '#fff7ed';
-        const borderCol = isBrand ? primaryColor : '#fdba74';
-        const headCol = isBrand ? '#ffffff' : '#9a3412';
-        const subCol = isBrand ? '#e2e8f0' : '#7c2d12';
-        const badgeBg = isBrand ? 'rgba(255,255,255,0.18)' : '#ffedd5';
-        sections.push(`
-    <mj-section background-color="#ffffff" padding="12px 24px">
-      <mj-column background-color="${escapeAttr(boxBg)}" border="1px solid ${escapeAttr(borderCol)}" border-radius="8px" padding="14px 16px">
-        ${block.badge?.trim() ? `<mj-text align="center" padding="0 0 6px 0"><span style="display:inline-block;background:${badgeBg};color:${escapeAttr(headCol)};font-size:11px;font-weight:700;letter-spacing:0.5px;padding:3px 10px;border-radius:99px;">${escapeHtml(block.badge)}</span></mj-text>` : ''}
-        ${block.headline?.trim() ? `<mj-text align="center" color="${escapeAttr(headCol)}" font-size="16px" font-weight="700" line-height="22px" padding="0 0 4px 0">${escapeHtml(block.headline)}</mj-text>` : ''}
-        ${block.subtext?.trim() ? `<mj-text align="center" color="${escapeAttr(subCol)}" font-size="12.5px" line-height="18px" padding="0">${escapeHtml(block.subtext)}</mj-text>` : ''}
-      </mj-column>
-    </mj-section>`);
+        const brand = block.tone === 'brand';
+        const box = brand ? c.primary : WARM.bg;
+        const color = brand ? c.onPrimary : WARM.text;
+        sections.push(
+          section(
+            column(
+              [
+                block.badge?.trim()
+                  ? text(escapeHtml(block.badge), { size: 15, line: 21, color, pad: '0 0 4px', bold: true })
+                  : '',
+                block.headline?.trim()
+                  ? text(escapeHtml(block.headline), { size: 20, line: 28, color, pad: '0', bold: true })
+                  : '',
+                block.subtext?.trim()
+                  ? text(escapeHtml(block.subtext), { size: 16, line: 24, color, pad: '4px 0 0' })
+                  : '',
+              ],
+              ` background-color="${at(box)}" border="1px solid ${at(brand ? c.primary : WARM.border)}" border-radius="8px" padding="18px 16px"`,
+            ),
+            '#ffffff',
+            '14px 24px',
+          ),
+        );
         break;
       }
 
       case 'categories': {
-        const tiles = (block.items || []).slice(0, 4);
+        const tiles = (block.items || []).filter((tile) => tile.label?.trim());
+        if (!tiles.length) break;
         if (block.sectionTitle?.trim()) {
-          sections.push(`
-    <mj-section background-color="#ffffff" padding="20px 24px 6px">
-      <mj-column>
-        <mj-text align="center" color="${escapeAttr(textColor)}" font-size="19px" font-weight="700" line-height="26px" padding="0">${escapeHtml(block.sectionTitle)}</mj-text>
-      </mj-column>
-    </mj-section>`);
+          sections.push(
+            section(
+              column([heading(2, block.sectionTitle, { size: 24, line: 32, color: c.white.text, pad: '0' })]),
+              '#ffffff',
+              '24px 24px 8px',
+            ),
+          );
         }
         for (let i = 0; i < tiles.length; i += 2) {
-          const pair = tiles.slice(i, i + 2);
-          const colsMarkup = pair
-            .map((tile) => {
-              const href = escapeAttr(appendUtmParams(tile.url || kit.shopUrl, utmCampaign));
-              return `      <mj-column width="50%" padding="6px">
-        <mj-text align="center" padding="0">
-          <a href="${href}" style="display:block;padding:14px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;text-decoration:none;color:${escapeAttr(textColor)};">
-            <strong style="display:block;font-size:14px;color:${escapeAttr(primaryColor)};margin-bottom:3px;">${escapeHtml(tile.label)} →</strong>
-            <span style="display:block;font-size:12px;color:${escapeAttr(mutedColor)};">${escapeHtml(tile.subtitle)}</span>
-          </a>
-        </mj-text>
-      </mj-column>`;
-            })
-            .join('\n');
-          sections.push(`
-    <mj-section background-color="#ffffff" padding="4px 18px 12px">
-${colsMarkup}
-    </mj-section>`);
+          const pair = tiles.slice(i, i + 2).map((tile) =>
+            column(
+              [
+                `<mj-text align="center" padding="0"><a href="${link(tile.url || kit.shopUrl)}" style="display:block;padding:18px 12px;background:${at(c.canvas)};border-radius:8px;text-decoration:none;color:${at(c.soft.text)};"><strong style="display:block;font-size:18px;line-height:26px;text-decoration:underline;">${escapeHtml(tile.label)}</strong>${tile.subtitle?.trim() ? `<span style="display:block;font-size:15px;line-height:22px;color:${at(c.soft.muted)};">${escapeHtml(tile.subtitle)}</span>` : ''}</a></mj-text>`,
+              ],
+              ' width="50%" padding="6px"',
+            ),
+          );
+          sections.push(section(pair.join('\n      '), '#ffffff', '4px 18px 10px'));
         }
         break;
       }
 
       case 'coupon': {
-        const ctaHref = escapeAttr(appendUtmParams(block.ctaUrl || kit.shopUrl, utmCampaign));
-        sections.push(`
-    <mj-section background-color="#ffffff" padding="16px 24px">
-      <mj-column background-color="#fffbeb" border="2px dashed ${escapeAttr(accentColor)}" border-radius="8px" padding="20px 16px">
-        ${block.headline?.trim() ? `<mj-text align="center" color="${escapeAttr(textColor)}" font-size="18px" font-weight="700" line-height="26px" padding="0 0 10px 0">${escapeHtml(block.headline)}</mj-text>` : ''}
-        <mj-text align="center" padding="0 0 10px 0">
-          <span style="display:inline-block;background:#ffffff;border:1px solid #cbd5e1;border-radius:6px;padding:8px 18px;font-family:monospace;font-size:20px;font-weight:700;letter-spacing:2px;color:${escapeAttr(primaryColor)};">${escapeHtml(block.code || 'REDUCERE10')}</span>
-        </mj-text>
-        ${block.details?.trim() ? `<mj-text align="center" color="${escapeAttr(mutedColor)}" font-size="13px" line-height="20px" padding="0 0 14px 0">${escapeHtml(block.details)}</mj-text>` : ''}
-        ${block.ctaLabel?.trim() ? `<mj-button align="center" background-color="${escapeAttr(accentColor)}" color="#ffffff" font-size="14px" font-weight="700" border-radius="6px" href="${ctaHref}" padding="0">${escapeHtml(block.ctaLabel)}</mj-button>` : ''}
-      </mj-column>
-    </mj-section>`);
+        sections.push(
+          section(
+            column(
+              [
+                block.headline?.trim()
+                  ? heading(2, block.headline, { size: 24, line: 32, color: c.soft.text, pad: '0 0 14px' })
+                  : '',
+                `<mj-text align="center" padding="0 0 14px"><span style="display:inline-block;background:#ffffff;border:2px dashed ${at(c.primary)};border-radius:8px;padding:12px 24px;font-size:26px;line-height:32px;font-weight:700;letter-spacing:2px;color:${at(c.primaryText)};">${escapeHtml(block.code?.trim() || '[completează: codul]')}</span></mj-text>`,
+                block.details?.trim()
+                  ? text(formatParagraphsHtml(block.details), { size: 16, line: 25, color: c.soft.text, pad: '0 0 18px' })
+                  : '',
+                block.ctaLabel?.trim() ? button(block.ctaLabel, block.ctaUrl || kit.shopUrl, c.soft) : '',
+              ],
+              ` background-color="${at(c.canvas)}" border-radius="10px" padding="26px 18px"`,
+            ),
+            '#ffffff',
+            '16px 24px',
+          ),
+        );
         break;
       }
 
       case 'benefits': {
-        const colsHtml = (block.items || kit.benefits)
+        const cols = (block.items || kit.benefits)
           .slice(0, 3)
-          .map(
-            (b) => `      <mj-column padding="6px 8px">
-        <mj-text align="center" color="${escapeAttr(primaryColor)}" font-size="14px" font-weight="700" line-height="20px" padding="0 0 2px 0">✓ ${escapeHtml(b.title)}</mj-text>
-        <mj-text align="center" color="${escapeAttr(mutedColor)}" font-size="12px" line-height="18px" padding="0">${escapeHtml(b.subtitle)}</mj-text>
-      </mj-column>`,
-          )
-          .join('\n');
-        sections.push(`
-    <mj-section background-color="#f8fafc" border-top="1px solid #edf1f5" border-bottom="1px solid #edf1f5" padding="16px 16px">
-${colsHtml}
-    </mj-section>`);
+          .map((b) =>
+            column(
+              [
+                text(escapeHtml(b.title), { size: 17, line: 24, color: c.soft.text, pad: '0 0 2px', bold: true }),
+                text(escapeHtml(b.subtitle), { size: 15, line: 22, color: c.soft.muted, pad: '0' }),
+              ],
+              ' padding="8px"',
+            ),
+          );
+        sections.push(section(cols.join('\n      '), c.canvas, '18px 14px'));
         break;
       }
 
       case 'spacer': {
         const h = Math.max(8, Math.min(80, Number(block.heightPx || 24)));
-        if (block.showDivider) {
-          sections.push(`
-    <mj-section background-color="#ffffff" padding="${Math.round(h / 2)}px 24px">
-      <mj-column>
-        <mj-divider border-width="1px" border-color="#e2e8f0" padding="0" />
-      </mj-column>
-    </mj-section>`);
-        } else {
-          sections.push(`
-    <mj-section background-color="#ffffff" padding="0">
-      <mj-column>
-        <mj-spacer height="${h}px" />
-      </mj-column>
-    </mj-section>`);
-        }
+        sections.push(
+          section(
+            column([
+              block.showDivider
+                ? `<mj-divider border-width="1px" border-color="#d5dae1" padding="0" />`
+                : `<mj-spacer height="${h}px" />`,
+            ]),
+            '#ffffff',
+            block.showDivider ? `${Math.round(h / 2)}px 24px` : '0',
+          ),
+        );
         break;
       }
 
       case 'footer': {
         hasFooterUnsubscribe = true;
-        sections.push(`
-    <mj-section background-color="${escapeAttr(canvasBg)}" padding="24px 24px 32px">
-      <mj-column>
-        <mj-text align="center" color="${escapeAttr(textColor)}" font-size="14px" font-weight="700" line-height="20px" padding="0 0 4px 0">{{shop_name}}</mj-text>
-        ${block.tagline?.trim() ? `<mj-text align="center" color="${escapeAttr(mutedColor)}" font-size="12px" line-height="18px" padding="0 0 8px 0">${escapeHtml(block.tagline)}</mj-text>` : ''}
-        ${block.contactLine?.trim() ? `<mj-text align="center" color="${escapeAttr(mutedColor)}" font-size="12px" line-height="18px" padding="0 0 8px 0">${escapeHtml(block.contactLine)}</mj-text>` : ''}
-        ${block.legalNote?.trim() ? `<mj-text align="center" color="${escapeAttr(mutedColor)}" font-size="11px" line-height="17px" padding="0 0 10px 0">${escapeHtml(block.legalNote)}</mj-text>` : ''}
-        <mj-text align="center" color="${escapeAttr(mutedColor)}" font-size="12px" line-height="18px" padding="0">
-          <a href="${escapeAttr(appendUtmParams(kit.shopUrl, utmCampaign))}" style="color:${escapeAttr(primaryColor)};text-decoration:underline;">Vizitează magazinul</a>
-          &nbsp;·&nbsp;
-          <a href="{{unsubscribe_url}}" style="color:${escapeAttr(mutedColor)};text-decoration:underline;">${escapeHtml(block.unsubscribeLabel || 'Dezabonare')}</a>
-        </mj-text>
-      </mj-column>
-    </mj-section>`);
+        const small = (value: string) =>
+          value?.trim()
+            ? text(formatParagraphsHtml(value), { size: 15, line: 23, color: c.soft.muted, pad: '0 0 10px' })
+            : '';
+        sections.push(
+          section(
+            column([
+              text('{{shop_name}}', { size: 17, line: 24, color: c.soft.text, pad: '0 0 6px', bold: true }),
+              small(block.tagline),
+              small(block.contactLine),
+              small(block.legalNote),
+              text(
+                `<a href="${link(kit.shopUrl)}" style="color:${at(c.soft.text)};text-decoration:underline;">Intră în magazin</a><br/><a href="{{unsubscribe_url}}" style="color:${at(c.soft.text)};text-decoration:underline;">${escapeHtml(block.unsubscribeLabel || 'Dezabonare')}</a>`,
+                { size: 15, line: 32, color: c.soft.text, pad: '0' },
+              ),
+            ]),
+            c.canvas,
+            '28px 24px 36px',
+          ),
+        );
         break;
       }
     }
   }
 
   if (!hasFooterUnsubscribe) {
-    sections.push(`
-    <mj-section background-color="${escapeAttr(canvasBg)}" padding="20px 24px">
-      <mj-column>
-        <mj-text align="center" color="${escapeAttr(mutedColor)}" font-size="12px" line-height="18px" padding="0">
-          {{shop_name}} · <a href="{{unsubscribe_url}}" style="color:${escapeAttr(mutedColor)};text-decoration:underline;">Dezabonare</a>
-        </mj-text>
-      </mj-column>
-    </mj-section>`);
+    sections.push(
+      section(
+        column([
+          text(
+            `{{shop_name}}<br/><a href="{{unsubscribe_url}}" style="color:${at(c.soft.text)};text-decoration:underline;">Dezabonare</a>`,
+            { size: 15, line: 32, color: c.soft.text, pad: '0' },
+          ),
+        ]),
+        c.canvas,
+        '24px',
+      ),
+    );
   }
 
-  const headTitle = escapeHtml(options.title || kit.shopName);
-  const headPreview = escapeHtml(options.preheader || kit.announcementText);
-
-  return `<mjml>
+  return `<mjml lang="ro">
   <mj-head>
-    <mj-title>${headTitle}</mj-title>
-    <mj-preview>${headPreview}</mj-preview>
+    <mj-title>${escapeHtml(options.title || kit.shopName)}</mj-title>
+    <mj-preview>${escapeHtml(options.preheader || kit.announcementText)}</mj-preview>
     <mj-attributes>
-      <mj-all font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" />
-      <mj-text color="${escapeAttr(textColor)}" font-size="15px" line-height="23px" />
-      <mj-button background-color="${escapeAttr(accentColor)}" color="#ffffff" border-radius="6px" />
+      <mj-all font-family="${at(SANS)}" />
     </mj-attributes>
   </mj-head>
-  <mj-body background-color="${escapeAttr(canvasBg)}" width="600px">${sections.join('')}
+  <mj-body background-color="${at(c.canvas)}" width="600px">${sections.join('')}
   </mj-body>
 </mjml>`;
+}
+
+/** Exactly one header on top and one footer at the bottom; the footer carries the unsubscribe link. */
+export function withFixedEnds(doc: StudioDocument, kit: StoreBrandKit): StudioDocument {
+  const header = doc.blocks.find((b) => b.type === 'header') || createBlockOfType('header', kit);
+  const footer = doc.blocks.find((b) => b.type === 'footer') || createBlockOfType('footer', kit);
+  return {
+    ...doc,
+    blocks: [header, ...doc.blocks.filter((b) => b.type !== 'header' && b.type !== 'footer'), footer],
+  };
 }

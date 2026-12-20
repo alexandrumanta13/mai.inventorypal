@@ -1,10 +1,12 @@
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import { MarketingCampaignStatus } from '../entities/marketing-campaign.entity';
 import { SesMarketingProvider } from '../providers/ses-marketing.provider';
 import { attributeOrdersForCampaign } from './marketing-analytics.service';
 import {
   evaluateCampaignCircuitBreaker,
   selectDilutedBatch,
 } from './marketing-circuit-breaker.helper';
+import { MarketingDeliveryService } from './marketing-delivery.service';
 import { MarketingTrackingService } from './marketing-tracking.service';
 
 describe('Pasul 7 — Tracking HMAC, 80/20 Dilution, Circuit Breaker, SES v2 & Dual 5-Day RON Attribution', () => {
@@ -208,5 +210,45 @@ describe('Pasul 7 — Tracking HMAC, 80/20 Dilution, Circuit Breaker, SES v2 & D
     await expect(
       provider.send({ ...preparedShopify, subject: 'Test', html: '<p>Hi</p>' }),
     ).rejects.toThrow(ServiceUnavailableException);
+  });
+
+  it('refuses future scheduledAt on rehearsal and never leaves rehearsed campaigns in scheduled status', async () => {
+    const campaignState: any = {
+      id: 42,
+      status: MarketingCampaignStatus.READY,
+      snapshotAt: new Date(),
+      batchSize: 100,
+      revision: 1,
+    };
+    const campaignRepo = {
+      findOne: jest.fn(async () => campaignState),
+      save: jest.fn(async (c) => Object.assign(campaignState, c)),
+    };
+    const delivery = new MarketingDeliveryService(
+      campaignRepo as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      { isSendEnabled: () => false } as any,
+      {} as any,
+      {} as any,
+    );
+    jest.spyOn(delivery, 'processNextBatch').mockResolvedValue({
+      mode: 'rehearsal',
+      completed: true,
+      suppressedNow: 0,
+      sentNow: 0,
+    } as any);
+
+    const futureIso = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+    await expect(
+      delivery.scheduleCampaign(42, { rehearsal: true, scheduledAt: futureIso }),
+    ).rejects.toThrow(BadRequestException);
+
+    const res = await delivery.scheduleCampaign(42, { rehearsal: true });
+    expect(res.campaign?.status).toBe(MarketingCampaignStatus.READY);
+    expect(res.campaign?.isRehearsal).toBe(true);
+    expect(res.campaign?.scheduledAt).toBeNull();
   });
 });

@@ -73,6 +73,9 @@ export class MarketingSegment {
   @Column({ type: 'int', unsigned: true, default: 0 })
   cachedCount: number;
 
+  @Column({ type: 'timestamp', nullable: true })
+  countedAt: Date | null;
+
   @Column({ type: 'boolean', default: false })
   isRiskyName: boolean;
 

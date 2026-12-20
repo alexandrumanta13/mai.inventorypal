@@ -1,4 +1,14 @@
-import { IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  IsBoolean,
+  IsInt,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import { MarketingAudienceFilterDto } from './marketing-audience-filter.dto';
 
 export class CreateMarketingCampaignDto {
   @IsString()
@@ -13,4 +23,13 @@ export class CreateMarketingCampaignDto {
   @IsInt()
   @Min(1)
   domainId?: number;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => MarketingAudienceFilterDto)
+  audienceFilter?: MarketingAudienceFilterDto | null;
+
+  @IsOptional()
+  @IsBoolean()
+  confirmRiskySegments?: boolean;
 }

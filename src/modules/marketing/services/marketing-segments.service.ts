@@ -134,6 +134,7 @@ export class MarketingSegmentsService {
     const isRiskyName = detectRiskySegmentName(dto.name, dto.sourceLabel);
     const shouldLock = sourceType === 'manual_upload' || Boolean(dto.isLocked);
 
+    const now = new Date();
     const saved = await this.segmentRepository.save(
       this.segmentRepository.create({
         name: dto.name.trim(),
@@ -145,8 +146,9 @@ export class MarketingSegmentsService {
         sourceType,
         sourceLabel: dto.sourceLabel?.trim() || null,
         isLocked: shouldLock,
-        lockedAt: shouldLock ? new Date() : null,
+        lockedAt: shouldLock ? now : null,
         cachedCount: 0,
+        countedAt: now,
         isRiskyName,
         createdBy: createdBy.trim().toLowerCase(),
       }),
@@ -155,10 +157,12 @@ export class MarketingSegmentsService {
     if (sourceType === 'manual_upload') {
       const count = await this.replaceManualMembers(saved.id, dto.emails || []);
       saved.cachedCount = count;
+      saved.countedAt = new Date();
       await this.segmentRepository.save(saved);
     } else if (shouldLock) {
       const count = await this.materializeDynamicMembers(saved);
       saved.cachedCount = count;
+      saved.countedAt = new Date();
       await this.segmentRepository.save(saved);
     } else {
       const counts = await this.countDynamicRules(
@@ -168,6 +172,7 @@ export class MarketingSegmentsService {
         saved.shopDomain,
       );
       saved.cachedCount = counts.total;
+      saved.countedAt = new Date();
       await this.segmentRepository.save(saved);
     }
 
@@ -212,6 +217,7 @@ export class MarketingSegmentsService {
 
     if (segment.sourceType === 'manual_upload' && dto.emails !== undefined) {
       segment.cachedCount = await this.replaceManualMembers(segment.id, dto.emails);
+      segment.countedAt = new Date();
     } else if (segment.sourceType === 'rules' && !segment.isLocked) {
       const counts = await this.countDynamicRules(
         segment.conditions || [],
@@ -220,8 +226,31 @@ export class MarketingSegmentsService {
         segment.shopDomain,
       );
       segment.cachedCount = counts.total;
+      segment.countedAt = new Date();
     }
 
+    await this.segmentRepository.save(segment);
+    return this.findOne(segment.id);
+  }
+
+  async recount(id: number): Promise<MarketingSegment> {
+    const segment = await this.findOne(id);
+    if (segment.isLocked || segment.sourceType !== 'rules') {
+      const [row] = await this.dataSource.query(
+        'SELECT COUNT(*) AS cnt FROM marketing_segment_members WHERE segmentId = ?',
+        [segment.id],
+      );
+      segment.cachedCount = Number(row?.cnt || 0);
+    } else {
+      const counts = await this.countDynamicRules(
+        segment.conditions || [],
+        segment.matchMode,
+        segment.domainId,
+        segment.shopDomain,
+      );
+      segment.cachedCount = counts.total;
+    }
+    segment.countedAt = new Date();
     await this.segmentRepository.save(segment);
     return this.findOne(segment.id);
   }
@@ -230,9 +259,11 @@ export class MarketingSegmentsService {
     const segment = await this.findOne(id);
     if (segment.isLocked) return segment;
     const count = await this.materializeDynamicMembers(segment);
+    const now = new Date();
     segment.isLocked = true;
-    segment.lockedAt = new Date();
+    segment.lockedAt = now;
     segment.cachedCount = count;
+    segment.countedAt = now;
     await this.segmentRepository.save(segment);
     return this.findOne(segment.id);
   }
@@ -254,6 +285,7 @@ export class MarketingSegmentsService {
     segment.isLocked = false;
     segment.lockedAt = null;
     segment.cachedCount = counts.total;
+    segment.countedAt = new Date();
     await this.segmentRepository.save(segment);
     return this.findOne(segment.id);
   }
@@ -329,6 +361,7 @@ export class MarketingSegmentsService {
           isLocked: true,
           lockedAt: new Date(),
           cachedCount: buckets[i].length,
+          countedAt: new Date(),
           isRiskyName: parent.isRiskyName || detectRiskySegmentName(partName, sourceLabel),
           createdBy: createdBy.trim().toLowerCase(),
         }),
@@ -369,7 +402,7 @@ export class MarketingSegmentsService {
       this.dataSource.query(
         `
           SELECT
-            id, name, status, audienceFilter, startedAt, snapshotAt, updatedAt
+            id, name, status, sentCount, audienceFilter, startedAt, snapshotAt, updatedAt
           FROM marketing_campaigns
           WHERE audienceFilter IS NOT NULL
           ORDER BY COALESCE(startedAt, snapshotAt, updatedAt) DESC, id DESC
@@ -386,10 +419,15 @@ export class MarketingSegmentsService {
       number,
       {
         campaignsCount: number;
+        sentCampaignsCount: number;
+        draftCampaignsCount: number;
         lastCampaignId: number | null;
         lastCampaignName: string | null;
         lastCampaignStatus: string | null;
         lastUsedAt: string | null;
+        lastSentCampaignId: number | null;
+        lastSentCampaignName: string | null;
+        lastSentAt: string | null;
       }
     >();
 
@@ -402,22 +440,46 @@ export class MarketingSegmentsService {
           parsedFilter = null;
         }
       }
+      const status = String(c.status || 'draft');
+      if (status === 'cancelled') {
+        continue;
+      }
+      const isSent =
+        status === 'completed'
+        || status === 'sending'
+        || Number(c.sentCount || 0) > 0;
       const inc: number[] = Array.isArray(parsedFilter?.includeSegmentIds)
         ? parsedFilter.includeSegmentIds.map(Number)
         : [];
       for (const sid of inc) {
         const cur = usageBySeg.get(sid);
         const usedAt = c.startedAt || c.snapshotAt || c.updatedAt || null;
+        const usedAtIso = usedAt ? new Date(usedAt).toISOString() : null;
         if (!cur) {
           usageBySeg.set(sid, {
             campaignsCount: 1,
+            sentCampaignsCount: isSent ? 1 : 0,
+            draftCampaignsCount: isSent ? 0 : 1,
             lastCampaignId: Number(c.id),
             lastCampaignName: String(c.name),
-            lastCampaignStatus: String(c.status),
-            lastUsedAt: usedAt ? new Date(usedAt).toISOString() : null,
+            lastCampaignStatus: status,
+            lastUsedAt: usedAtIso,
+            lastSentCampaignId: isSent ? Number(c.id) : null,
+            lastSentCampaignName: isSent ? String(c.name) : null,
+            lastSentAt: isSent ? usedAtIso : null,
           });
         } else {
           cur.campaignsCount += 1;
+          if (isSent) {
+            cur.sentCampaignsCount += 1;
+            if (!cur.lastSentCampaignId) {
+              cur.lastSentCampaignId = Number(c.id);
+              cur.lastSentCampaignName = String(c.name);
+              cur.lastSentAt = usedAtIso;
+            }
+          } else {
+            cur.draftCampaignsCount += 1;
+          }
         }
       }
     }
@@ -430,10 +492,15 @@ export class MarketingSegmentsService {
         isBatch:
           Boolean(seg.sourceLabel?.startsWith('batch:')) || seg.sourceType === 'split',
         campaignsCount: u?.campaignsCount || 0,
+        sentCampaignsCount: u?.sentCampaignsCount || 0,
+        draftCampaignsCount: u?.draftCampaignsCount || 0,
         lastCampaignId: u?.lastCampaignId || null,
         lastCampaignName: u?.lastCampaignName || null,
         lastCampaignStatus: u?.lastCampaignStatus || null,
         lastUsedAt: u?.lastUsedAt || null,
+        lastSentCampaignId: u?.lastSentCampaignId || null,
+        lastSentCampaignName: u?.lastSentCampaignName || null,
+        lastSentAt: u?.lastSentAt || null,
         lockedMembersTotal: Number(m?.lockedMembersTotal || (seg.isLocked ? seg.cachedCount : 0)),
         activeSafeMembers: Number(m?.activeSafeMembers || 0),
         cleanedPostSendMembers: Number(m?.cleanedPostSendMembers || 0),
@@ -444,6 +511,56 @@ export class MarketingSegmentsService {
 
   async remove(id: number): Promise<{ deleted: true; id: number }> {
     const segment = await this.findOne(id);
+    const activeCampaignRows: Array<{
+      id: number;
+      name: string;
+      status: string;
+      audienceFilter: any;
+    }> = await this.dataSource.query(
+      `
+        SELECT id, name, status, audienceFilter
+        FROM marketing_campaigns
+        WHERE audienceFilter IS NOT NULL
+          AND status NOT IN ('completed', 'cancelled')
+        ORDER BY updatedAt DESC
+      `,
+    );
+
+    const targetId = Number(segment.id);
+    const referencingDrafts: Array<{ id: number; name: string; status: string }> = [];
+    for (const row of activeCampaignRows) {
+      let filter = row.audienceFilter;
+      if (typeof filter === 'string') {
+        try {
+          filter = JSON.parse(filter);
+        } catch {
+          filter = null;
+        }
+      }
+      const inc: number[] = Array.isArray(filter?.includeSegmentIds)
+        ? filter.includeSegmentIds.map(Number)
+        : [];
+      const exc: number[] = Array.isArray(filter?.excludeSegmentIds)
+        ? filter.excludeSegmentIds.map(Number)
+        : [];
+      if (inc.includes(targetId) || exc.includes(targetId)) {
+        referencingDrafts.push({
+          id: Number(row.id),
+          name: String(row.name),
+          status: String(row.status),
+        });
+      }
+    }
+
+    if (referencingDrafts.length > 0) {
+      const names = referencingDrafts.map((c) => `"${c.name}"`).join(', ');
+      throw new ConflictException({
+        message: `Segmentul "${segment.name}" este folosit în campaniile: ${names}. Scoate-l întâi din acele campanii înainte de ștergere.`,
+        drafts: referencingDrafts.map((c) => c.name),
+        campaigns: referencingDrafts,
+      });
+    }
+
     await this.segmentRepository.delete(segment.id);
     return { deleted: true, id: Number(id) };
   }

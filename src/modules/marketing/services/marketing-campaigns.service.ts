@@ -132,8 +132,19 @@ export class MarketingCampaignsService {
     createdBy: string,
   ): Promise<MarketingCampaign> {
     const { template, version } = await this.resolveActiveTemplateAndVersion(dto.templateId);
-    const requestedDomainId = dto.domainId ?? template.domainId ?? null;
+    const requestedDomainId =
+      dto.domainId ?? dto.audienceFilter?.domainId ?? template.domainId ?? null;
     const resolvedStore = await this.validateAndResolveDomain(requestedDomainId);
+    const actor = createdBy.trim().toLowerCase();
+
+    let normalizedAudience: Record<string, unknown> | null = null;
+    if (dto.audienceFilter) {
+      await this.resolveSegments(dto.audienceFilter);
+      normalizedAudience = this.normalizeFilter(dto.audienceFilter, resolvedStore);
+    }
+
+    const confirmedRisky =
+      dto.confirmRiskySegments === true || dto.audienceFilter?.confirmRiskySegments === true;
 
     const campaign = await this.campaignRepository.save(this.campaignRepository.create({
       name: dto.name.trim(),
@@ -143,9 +154,11 @@ export class MarketingCampaignsService {
       templateId: template.id,
       templateVersionId: version.id,
       templateChecksum: version.checksum,
-      audienceFilter: null,
+      audienceFilter: normalizedAudience,
       snapshotSummary: null,
-      createdBy: createdBy.trim().toLowerCase(),
+      riskySegmentsConfirmedBy: confirmedRisky ? actor : null,
+      riskySegmentsConfirmedAt: confirmedRisky ? new Date() : null,
+      createdBy: actor,
     }));
     return this.findOne(campaign.id);
   }

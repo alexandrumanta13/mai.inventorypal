@@ -65,6 +65,11 @@ export class MarketingSegmentsController {
     return this.segmentsService.unlock(id);
   }
 
+  @Post(':id/recount')
+  recount(@Param('id', ParseIntPipe) id: number) {
+    return this.segmentsService.recount(id);
+  }
+
   @Post(':id/split')
   split(
     @Param('id', ParseIntPipe) id: number,

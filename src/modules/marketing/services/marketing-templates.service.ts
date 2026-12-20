@@ -94,7 +94,7 @@ export class MarketingTemplatesService {
 
     const compiled = await this.compile(mjmlSource);
     const subject = dto.subject?.trim() || '';
-    const preheader = dto.preheader?.trim() || kit.announcementText;
+    const preheader = dto.preheader !== undefined ? dto.preheader.trim() : kit.announcementText;
 
     const template = this.templateRepository.create({
       name: dto.name.trim(),
@@ -427,5 +427,65 @@ export class MarketingTemplatesService {
 
       return versionRepository.save(published);
     });
+  }
+
+  async archive(id: number): Promise<MarketingTemplate> {
+    const template = await this.findOne(id);
+    const activeCampaigns: Array<{ id: number; name: string; status: string }> =
+      await this.dataSource.query(
+        `
+          SELECT id, name, status
+          FROM marketing_campaigns
+          WHERE templateId = ? AND status NOT IN ('completed', 'cancelled')
+          ORDER BY updatedAt DESC
+        `,
+        [template.id],
+      );
+    if (activeCampaigns.length > 0) {
+      const names = activeCampaigns.map((c) => `"${c.name}"`).join(', ');
+      throw new ConflictException({
+        message: `Șablonul este folosit în campanii active sau ciorne (${names}). Schimbă șablonul acelor campanii înainte de arhivare.`,
+        campaigns: activeCampaigns,
+      });
+    }
+    template.status = MarketingTemplateStatus.ARCHIVED;
+    template.revision += 1;
+    await this.templateRepository.save(template);
+    return this.findOne(template.id);
+  }
+
+  async remove(id: number): Promise<{ deleted: boolean; archived: boolean; id: number }> {
+    const template = await this.findOne(id);
+    const referencingCampaigns: Array<{ id: number; name: string; status: string }> =
+      await this.dataSource.query(
+        `
+          SELECT id, name, status
+          FROM marketing_campaigns
+          WHERE templateId = ?
+          ORDER BY updatedAt DESC
+        `,
+        [template.id],
+      );
+    const blocking = referencingCampaigns.filter(
+      (c) => !['completed', 'cancelled'].includes(String(c.status)),
+    );
+    if (blocking.length > 0) {
+      const names = blocking.map((c) => `"${c.name}"`).join(', ');
+      throw new ConflictException({
+        message: `Șablonul este folosit în campanii active sau ciorne (${names}).`,
+        campaigns: blocking,
+      });
+    }
+
+    if (referencingCampaigns.length > 0) {
+      template.status = MarketingTemplateStatus.ARCHIVED;
+      template.revision += 1;
+      await this.templateRepository.save(template);
+      return { deleted: false, archived: true, id: Number(id) };
+    }
+
+    await this.versionRepository.delete({ templateId: template.id });
+    await this.templateRepository.delete(template.id);
+    return { deleted: true, archived: false, id: Number(id) };
   }
 }

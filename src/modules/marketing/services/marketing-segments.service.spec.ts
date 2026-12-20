@@ -196,5 +196,64 @@ describe('MarketingSegmentsService & CRM SQL helper', () => {
     expect(batches[0].name).toBe('Cumpărători 60z — Batch #01 (5)');
     expect(batches[0].sourceLabel).toBe('batch:10:1');
     expect(batches[0].isLocked).toBe(true);
+    expect(batches[0].countedAt).toBeInstanceOf(Date);
+  });
+
+  it('separates sent vs draft campaigns in traceability and refuses 409 when deleting a segment used by a draft', async () => {
+    const segmentRepo = {
+      find: jest.fn().mockResolvedValue([
+        { id: 10, name: 'Batch #01', sourceType: 'split', sourceLabel: 'batch:1:1', isLocked: true, cachedCount: 500 },
+      ]),
+      findOne: jest.fn().mockResolvedValue({
+        id: 10,
+        name: 'Batch #01',
+        sourceType: 'split',
+        sourceLabel: 'batch:1:1',
+        isLocked: true,
+        cachedCount: 500,
+      }),
+      delete: jest.fn(),
+    };
+    const dataSource = {
+      query: jest.fn(async (sql: string) => {
+        if (sql.includes('FROM marketing_segment_members msm')) {
+          return [{ segmentId: 10, lockedMembersTotal: 500, activeSafeMembers: 492, cleanedPostSendMembers: 8, confirmedActiveMembers: 120 }];
+        }
+        if (sql.includes('FROM marketing_campaigns')) {
+          return [
+            {
+              id: 1,
+              name: 'Campanie Trimisă Noiembrie',
+              status: 'completed',
+              sentCount: 490,
+              audienceFilter: JSON.stringify({ includeSegmentIds: [10] }),
+              startedAt: '2026-12-01T10:00:00Z',
+            },
+            {
+              id: 2,
+              name: 'Ciornă Crăciun',
+              status: 'draft',
+              sentCount: 0,
+              audienceFilter: JSON.stringify({ includeSegmentIds: [10] }),
+              updatedAt: '2026-12-20T10:00:00Z',
+            },
+          ];
+        }
+        return [];
+      }),
+    };
+
+    const service = new MarketingSegmentsService(segmentRepo as any, {} as any, dataSource as any);
+    const trace = await service.getTraceability(1);
+    expect(trace[0]).toMatchObject({
+      segmentId: 10,
+      campaignsCount: 2,
+      sentCampaignsCount: 1,
+      draftCampaignsCount: 1,
+      lastSentCampaignName: 'Campanie Trimisă Noiembrie',
+    });
+
+    await expect(service.remove(10)).rejects.toThrow(ConflictException);
+    expect(segmentRepo.delete).not.toHaveBeenCalled();
   });
 });

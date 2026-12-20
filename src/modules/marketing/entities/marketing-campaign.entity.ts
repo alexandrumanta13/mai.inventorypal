@@ -131,6 +131,24 @@ export class MarketingCampaign {
   @Column({ type: 'int', unsigned: true, default: 0 })
   unsubscribeCount: number;
 
+  @Column({ type: 'boolean', default: false })
+  isRehearsal: boolean;
+
+  @Column({ type: 'int', unsigned: true, default: 0 })
+  lastClickOrders: number;
+
+  @Column({
+    type: 'decimal',
+    precision: 12,
+    scale: 2,
+    default: 0,
+    transformer: {
+      to: (value?: number | null) => Number(value || 0),
+      from: (value?: string | number | null) => Number(value || 0),
+    },
+  })
+  lastClickRevenueRon: number;
+
   @Column({ type: 'int', unsigned: true, default: 1 })
   revision: number;
 

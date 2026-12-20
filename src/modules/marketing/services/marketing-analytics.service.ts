@@ -282,6 +282,21 @@ export class MarketingAnalyticsService {
       sentCount: sent || (byRecipientStatus.simulated || 0),
     });
 
+    if (
+      attributionConfigured
+      && (
+        Number(campaign.lastClickOrders || 0) !== attribution.lastClick.orders
+        || Number(campaign.lastClickRevenueRon || 0) !== attribution.lastClick.revenueRon
+      )
+    ) {
+      await this.campaignRepository
+        .update(campaign.id, {
+          lastClickOrders: attribution.lastClick.orders,
+          lastClickRevenueRon: attribution.lastClick.revenueRon,
+        })
+        .catch(() => undefined);
+    }
+
     const [hygieneExtraRows] = await Promise.all([
       this.dataSource
         .query(

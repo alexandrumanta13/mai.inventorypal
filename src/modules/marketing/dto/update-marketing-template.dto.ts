@@ -1,4 +1,4 @@
-import { IsInt, IsObject, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsInt, IsObject, IsOptional, IsString, MaxLength, Min, ValidateIf } from 'class-validator';
 
 export class UpdateMarketingTemplateDto {
   @IsOptional()
@@ -7,6 +7,7 @@ export class UpdateMarketingTemplateDto {
   revision?: number;
 
   @IsOptional()
+  @ValidateIf((_, value) => value !== null && value !== undefined)
   @IsInt()
   @Min(1)
   domainId?: number | null;
@@ -37,8 +38,9 @@ export class UpdateMarketingTemplateDto {
   mjmlSource?: string;
 
   @IsOptional()
+  @ValidateIf((_, value) => value !== null && value !== undefined)
   @IsObject()
-  builderProject?: Record<string, unknown>;
+  builderProject?: Record<string, unknown> | null;
 
   @IsOptional()
   @IsObject()

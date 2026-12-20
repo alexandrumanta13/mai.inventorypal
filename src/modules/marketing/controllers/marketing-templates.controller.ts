@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseIntPipe,
@@ -83,6 +84,16 @@ export class MarketingTemplatesController {
   @Post(':id/publish')
   publish(@Param('id', ParseIntPipe) id: number) {
     return this.templatesService.publish(id);
+  }
+
+  @Post(':id/archive')
+  archive(@Param('id', ParseIntPipe) id: number) {
+    return this.templatesService.archive(id);
+  }
+
+  @Delete(':id')
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.templatesService.remove(id);
   }
 
   @Get(':id/test-sends')
