@@ -59,6 +59,12 @@ export function checkEmail(input: {
     if (block.type === 'hero' && block.imageUrl?.trim() && !block.imageAlt?.trim()) {
       add('warning', 'Imaginea principală nu are descriere. Cine nu vede imaginile nu află ce arată.', block);
     }
+    if (block.type === 'text' && block.imageUrl?.trim() && !block.imageAlt?.trim()) {
+      add('warning', 'Fotografia de lângă text nu are descriere. Cine nu vede imaginile nu află ce arată.', block);
+    }
+    if (block.type === 'text' && block.imageSide && !block.imageUrl?.trim()) {
+      add('warning', 'Lipsește fotografia de lângă text. Fără ea, emailul pleacă doar cu textul.', block);
+    }
     if (block.type === 'coupon') {
       if (!block.code?.trim()) add('error', 'Voucherul nu are cod.', block);
       else add('warning', `Verifică în magazin că voucherul ${block.code} există și este activ.`, block);

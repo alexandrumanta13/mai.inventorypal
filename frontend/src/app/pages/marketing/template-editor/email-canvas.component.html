@@ -67,7 +67,20 @@
 
         @case ('text') {
           @let s = c[block.surface || 'white'];
-          <div class="text" [style.background]="s.bg" [style.color]="s.text" [style.text-align]="block.align">
+          <div
+            class="text"
+            [style.background]="s.bg"
+            [style.color]="s.text"
+            [style.text-align]="block.align"
+            [class.has-photo]="block.imageUrl || (editable && block.imageSide)"
+            [class.is-right]="block.imageSide === 'right'"
+          >
+            @if (block.imageUrl) {
+              <img class="text__img" [src]="block.imageUrl" [alt]="block.imageAlt || ''" />
+            } @else if (editable && block.imageSide) {
+              <button class="slot" type="button" (click)="pickImage.emit(block.id); $event.stopPropagation()">Adaugă o fotografie</button>
+            }
+            <div class="text__copy">
             @if (block.heading || (editable && selectedId === block.id)) {
               <div class="h2" [appEditable]="block.heading" [display]="sample" [editable]="editable" label="Titlu" (valueChange)="set(block, 'heading', $event)"></div>
             }
@@ -77,6 +90,7 @@
             @if (block.ctaLabel) {
               <span class="btn" [style.background]="s.buttonBg" [style.color]="s.buttonText" [appEditable]="block.ctaLabel" [display]="sample" [editable]="editable" label="Text buton" (valueChange)="set(block, 'ctaLabel', $event)"></span>
             }
+            </div>
           </div>
         }
 

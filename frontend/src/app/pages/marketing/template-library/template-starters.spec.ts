@@ -49,6 +49,22 @@ describe('template starters', () => {
     expect(mjml).not.toContain('FULL');
   });
 
+  it('put only a matching picture beside a tip, and ask for one when the shop has none', () => {
+    const guests = TEMPLATE_STARTERS.find((s) => s.id === 'camera-de-oaspeti')!;
+    const named = (title: string) => ({ ...product(title, null), imageUrl: `https://x.ro/${title}.jpg` });
+    const doc = buildStarter(guests, kit, ['Cuvertură', 'Altceva', 'Pernă', 'Lenjerie'].map(named));
+    const rows = doc.blocks.filter((b) => b.type === 'text');
+    expect(rows[1].heading).toContain('pernă');
+    expect(rows[1].imageAlt).toBe('Pernă');
+    expect(rows[2].imageUrl).toBe('');
+    const warnings = checkEmail({ doc, subject: 'x', preheader: 'x', live: null }).map((c) => c.blockId);
+    expect(warnings).toContain(rows[2].id);
+    const mjml = compileStudioDocumentToMjml(doc, kit);
+    expect(mjml).toContain('direction="rtl"');
+    expect(mjml).toContain('alt="Pernă"');
+    expect(mjml).toContain('Prosoape curate');
+  });
+
   it('cannot be published while something is left to fill in', () => {
     const voucher = TEMPLATE_STARTERS.find((s) => s.id === 'voucher')!;
     const errors = checkEmail({

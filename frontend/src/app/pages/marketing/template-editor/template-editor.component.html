@@ -223,32 +223,7 @@
             }
 
             @case ('hero') {
-              <div class="f">
-                <span>Fotografie</span>
-                @if (blk.imageUrl) {
-                  <img class="thumb" [src]="blk.imageUrl" alt="" />
-                }
-                <div class="row">
-                  <button class="ui-button ui-button--sm" type="button" (click)="openAssets(blk.id)">{{ blk.imageUrl ? 'Schimbă' : 'Adaugă o fotografie' }}</button>
-                  @if (blk.imageUrl) {
-                    <button class="ui-button ui-button--sm" type="button" (click)="blk.imageUrl = ''; blk.imageAlt = ''; markDirty()">Scoate</button>
-                  }
-                </div>
-              </div>
-              @if (blk.imageUrl) {
-                <label class="f">
-                  <span>Ce se vede în fotografie</span>
-                  <input class="ui-input" type="text" maxlength="160" [(ngModel)]="blk.imageAlt" (ngModelChange)="markDirty()" placeholder="De exemplu: lenjerie albastră pe un pat" />
-                  <small class="hint">Apare când imaginile sunt blocate și este citită cu voce tare celor care nu văd bine.</small>
-                </label>
-                <fieldset class="f">
-                  <legend>Locul fotografiei</legend>
-                  <div class="seg">
-                    <button type="button" [attr.aria-pressed]="blk.imagePosition !== 'bottom'" (click)="setField(blk, 'imagePosition', 'top')">Deasupra textului</button>
-                    <button type="button" [attr.aria-pressed]="blk.imagePosition === 'bottom'" (click)="setField(blk, 'imagePosition', 'bottom')">Sub text</button>
-                  </div>
-                </fieldset>
-              }
+              <ng-container *ngTemplateOutlet="photo; context: { $implicit: blk }"></ng-container>
               <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'headline', label: 'Titlu', emoji: true }"></ng-container>
               <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'subheadline', label: 'Text sub titlu', kind: 'long', emoji: true }"></ng-container>
               <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'eyebrow', label: 'Text scurt deasupra titlului (opțional)' }"></ng-container>
@@ -257,6 +232,7 @@
             }
 
             @case ('text') {
+              <ng-container *ngTemplateOutlet="photo; context: { $implicit: blk }"></ng-container>
               <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'heading', label: 'Titlu (opțional)', emoji: true }"></ng-container>
               <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'body', label: 'Text', kind: 'long', emoji: true }"></ng-container>
               <ng-container *ngTemplateOutlet="buttonFields; context: { $implicit: blk }"></ng-container>
@@ -399,6 +375,40 @@
   <ng-container *ngTemplateOutlet="field; context: { $implicit: target, key: 'ctaLabel', label: 'Textul butonului (gol = fără buton)' }"></ng-container>
   @if (target.ctaLabel) {
     <ng-container *ngTemplateOutlet="field; context: { $implicit: target, key: 'ctaUrl', label: 'Unde duce butonul', kind: 'url' }"></ng-container>
+  }
+</ng-template>
+
+<ng-template #photo let-target>
+  <div class="f">
+    <span>{{ target.type === 'text' ? 'Fotografie lângă text (opțional)' : 'Fotografie' }}</span>
+    @if (target.imageUrl) {
+      <img class="thumb" [src]="target.imageUrl" alt="" />
+    }
+    <div class="row">
+      <button class="ui-button ui-button--sm" type="button" (click)="openAssets(target.id)">{{ target.imageUrl ? 'Schimbă' : 'Adaugă o fotografie' }}</button>
+      @if (target.imageUrl || target.imageSide) {
+        <button class="ui-button ui-button--sm" type="button" (click)="removePhoto(target)">Scoate</button>
+      }
+    </div>
+  </div>
+  @if (target.imageUrl) {
+    <label class="f">
+      <span>Ce se vede în fotografie</span>
+      <input class="ui-input" type="text" maxlength="160" [(ngModel)]="target.imageAlt" (ngModelChange)="markDirty()" placeholder="De exemplu: lenjerie albastră pe un pat" />
+      <small class="hint">Apare când imaginile sunt blocate și este citită cu voce tare celor care nu văd bine.</small>
+    </label>
+    <fieldset class="f">
+      <legend>Locul fotografiei</legend>
+      <div class="seg">
+        @if (target.type === 'text') {
+          <button type="button" [attr.aria-pressed]="target.imageSide !== 'right'" (click)="setField(target, 'imageSide', 'left')">La stânga</button>
+          <button type="button" [attr.aria-pressed]="target.imageSide === 'right'" (click)="setField(target, 'imageSide', 'right')">La dreapta</button>
+        } @else {
+          <button type="button" [attr.aria-pressed]="target.imagePosition !== 'bottom'" (click)="setField(target, 'imagePosition', 'top')">Deasupra textului</button>
+          <button type="button" [attr.aria-pressed]="target.imagePosition === 'bottom'" (click)="setField(target, 'imagePosition', 'bottom')">Sub text</button>
+        }
+      </div>
+    </fieldset>
   }
 </ng-template>
 

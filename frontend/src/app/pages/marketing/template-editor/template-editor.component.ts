@@ -34,8 +34,10 @@ import {
   StudioBlock,
   StudioBlockType,
   StudioDocument,
+  StudioHeroBlock,
   StudioProductItem,
   StudioProductsBlock,
+  StudioTextBlock,
   withFixedEnds,
 } from './studio-compiler.model';
 
@@ -68,7 +70,7 @@ export class TemplateEditorComponent implements OnInit, OnDestroy {
 
   readonly blockPalette: ReadonlyArray<{ type: StudioBlockType; label: string; hint: string }> = [
     { type: 'hero', label: 'Fotografie și titlu', hint: 'O imagine mare, un titlu și un buton' },
-    { type: 'text', label: 'Text', hint: 'Un titlu și câteva rânduri' },
+    { type: 'text', label: 'Text', hint: 'Câteva rânduri, cu sau fără o fotografie alături' },
     { type: 'products', label: 'Produse', hint: 'Din magazin, cu preț și stoc la zi' },
     { type: 'coupon', label: 'Voucher', hint: 'Un cod creat deja în magazin' },
     { type: 'urgency', label: 'Anunț important', hint: 'Un termen sau o informație de livrare' },
@@ -858,13 +860,21 @@ export class TemplateEditorComponent implements OnInit, OnDestroy {
       });
   }
 
+  removePhoto(block: StudioHeroBlock | StudioTextBlock): void {
+    block.imageUrl = '';
+    block.imageAlt = '';
+    if (block.type === 'text') delete block.imageSide;
+    this.markDirty();
+  }
+
   useAsset(asset: MarketingAsset): void {
     const block = this.studioDoc?.blocks.find((b) => b.id === this.assetTargetBlockId);
     // A file name is not a description: leave it empty so the author is asked for one.
     const alt = asset.altText && asset.altText !== asset.name ? asset.altText : '';
-    if (block?.type === 'hero') {
+    if (block?.type === 'hero' || block?.type === 'text') {
       block.imageUrl = asset.url;
       block.imageAlt = alt;
+      if (block.type === 'text') block.imageSide ||= 'left';
     } else if (block?.type === 'header') {
       block.logoUrl = asset.url;
       block.logoAlt = alt || this.currentBrandKit.shopName;

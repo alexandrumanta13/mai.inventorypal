@@ -181,7 +181,7 @@ export class TemplateLibraryComponent implements OnInit, OnDestroy {
     this.buildModels([]);
     this.catalogSub?.unsubscribe();
     this.catalogSub = this.templatesService
-      .searchCatalogProducts({ domainId: kit.domainId, inStockOnly: true, limit: 24 })
+      .searchCatalogProducts({ domainId: kit.domainId, inStockOnly: true, limit: 60 })
       .subscribe({
         next: (res) => {
           this.withoutProducts = !res.configured || !res.data?.length;

@@ -69,7 +69,7 @@ Start with abandoned cart, then thank you, browse abandonment and second order. 
 
 The Studio and the template library were rebuilt in the frontend. Needed in `src/`:
 
-1. **Copy the new email compiler.** `frontend/.../template-editor/studio-compiler.model.ts` is now ahead of `marketing-studio-compiler.ts`: larger text, automatic contrast, optional fields `theme.headingFont`, `hero.surface`, `hero.imagePosition`, `text.surface`. The server compiles on clone, so a copied template keeps the old look until the Studio saves it. The Studio saves again before publishing or sending a test.
+1. **Copy the new email compiler.** `frontend/.../template-editor/studio-compiler.model.ts` is now ahead of `marketing-studio-compiler.ts`: larger text, automatic contrast, optional fields `theme.headingFont`, `hero.surface`, `hero.imagePosition`, `text.surface`, and a picture beside text (`text.imageUrl`, `text.imageAlt`, `text.imageSide`: `left` or `right`). Until then a server compile drops that picture but keeps its text. The server compiles on clone, so a copied template keeps the old look until the Studio saves it. The Studio saves again before publishing or sending a test.
 2. **Clone must keep `theme.headingFont`.** `retargetStudioDocToStore` replaces the whole theme.
 3. **Create** now receives `builderProject`, `mjmlSource`, `subject` and `preheader` from the library. No server change needed; keep accepting them.
 4. **Missing first name.** Delivery writes "Client" (`marketing-delivery.service.ts`), so "{{first_name}}, ..." becomes "Client, ...". Use an empty value and clean up the leftover comma and space, or add a fallback per template.

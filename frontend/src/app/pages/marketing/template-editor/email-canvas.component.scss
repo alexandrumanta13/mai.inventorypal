@@ -104,6 +104,37 @@
   .btn {
     margin-top: 20px;
   }
+
+  &.has-photo {
+    display: grid;
+    grid-template-columns: 42fr 58fr;
+    gap: 24px;
+    align-items: center;
+    padding: 20px 28px;
+  }
+
+  &.is-right {
+    grid-template-columns: 58fr 42fr;
+
+    .text__copy {
+      grid-row: 1;
+    }
+  }
+}
+
+.text__img {
+  display: block;
+  width: 100%;
+  border-radius: 8px;
+}
+
+.is-mobile .text.has-photo {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+
+  .text__copy {
+    grid-row: auto;
+  }
 }
 
 .products {

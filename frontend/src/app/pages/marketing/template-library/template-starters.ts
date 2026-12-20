@@ -47,6 +47,11 @@ interface Maker {
   ) => Extract<StudioBlock, { type: T }>;
   /** A hero whose picture is the first suggested product, so the model never opens empty. */
   hero: (values: Partial<Extract<StudioBlock, { type: 'hero' }>>) => StudioBlock;
+  /**
+   * Text with a product picture beside it. With `photo`, only a product whose name matches is used;
+   * if the shop has none, the author is asked for a picture.
+   */
+  row: (heading: string, body: string, values?: Partial<Extract<StudioBlock, { type: 'text' }>>, photo?: RegExp) => StudioBlock;
   /** Suggested products, after the ones the hero already shows. */
   products: (count: number, values?: Partial<Extract<StudioBlock, { type: 'products' }>>) => StudioBlock;
 }
@@ -56,6 +61,9 @@ const SPRING = { primaryColor: '#3d6145', accentColor: '#3d6145', canvasBg: '#ef
 const CHRISTMAS = { primaryColor: '#234736', accentColor: '#8a1420', canvasBg: '#fbf2e3', textColor: '#2f1d16' };
 const MARCH = { primaryColor: '#8a2846', accentColor: '#8a2846', canvasBg: '#fbeef0', textColor: '#351822' };
 const EASTER = { primaryColor: '#4d5f2a', accentColor: '#4d5f2a', canvasBg: '#f6f4e4', textColor: '#2b2f1c' };
+const SUMMER = { primaryColor: '#1f5c6b', accentColor: '#1f5c6b', canvasBg: '#eaf4f4', textColor: '#17292e' };
+const PLUM = { primaryColor: '#5b3a56', accentColor: '#5b3a56', canvasBg: '#f5eef3', textColor: '#2c1c2a' };
+const LINEN = { primaryColor: '#6a4a2f', accentColor: '#6a4a2f', canvasBg: '#f5efe6', textColor: '#2d2118' };
 const BLACK = { primaryColor: '#19191d', accentColor: '#b3261e', canvasBg: '#efeff1', textColor: '#19191d' };
 
 /**
@@ -125,6 +133,92 @@ export const TEMPLATE_STARTERS: ReadonlyArray<TemplateStarter> = [
     ],
   },
   {
+    id: 'cele-mai-comandate',
+    name: 'Cele mai comandate',
+    category: 'noutati',
+    when: 'Arăți modelele care chiar s-au vândut cel mai bine.',
+    subject: 'Ce au ales clientele noastre',
+    preheader: 'Cele mai comandate modele, la un loc',
+    font: 'serif',
+    blocks: ({ block, hero, products }) => [
+      hero({
+        eyebrow: 'Cele mai comandate',
+        headline: 'Ce au ales clientele noastre',
+        subheadline: 'Modelele cele mai comandate în [completează: perioada], ca să alegi mai ușor.',
+        ctaLabel: 'Vezi toate modelele',
+        surface: 'soft',
+      }),
+      products(1, { sectionTitle: 'Pe primul loc', columns: 1 }),
+      products(4, { sectionTitle: 'Și cele care urmează' }),
+      block('benefits'),
+    ],
+  },
+  {
+    id: 'o-culoare',
+    name: 'O culoare, toată casa',
+    category: 'noutati',
+    when: 'Pui în valoare o singură culoare, în mai multe camere.',
+    subject: 'O culoare care leagă toată casa',
+    preheader: 'Idei pentru dormitor, pat de zi și camera de oaspeți',
+    colors: PLUM,
+    font: 'serif',
+    blocks: ({ hero, row, products }) => [
+      hero({
+        eyebrow: 'Culoarea lunii',
+        headline: '[completează: culoarea], din dormitor până în living',
+        subheadline: 'O singură culoare, repetată în câteva locuri, face casa să pară mai așezată.',
+        ctaLabel: 'Vezi culoarea în magazin',
+        surface: 'brand',
+      }),
+      row('În dormitor', 'Începe cu lenjeria. Este suprafața cea mai mare din cameră și dă tonul.'),
+      row('Pe canapea', 'O pătură sau două perne în aceeași nuanță sunt de ajuns.', { imageSide: 'right' }),
+      products(4, { sectionTitle: 'Alege piesele' }),
+    ],
+  },
+  {
+    id: 'incepe-cu-perna',
+    name: 'O schimbare mică',
+    category: 'noutati',
+    when: 'Propui un produs mic, ușor de cumpărat prima dată.',
+    subject: 'Nu trebuie să schimbi tot patul',
+    preheader: 'Poți începe cu ceva mic',
+    font: 'serif',
+    blocks: ({ block, row, products }) => [
+      block('text', {
+        heading: 'Nu trebuie să schimbi tot patul',
+        body: 'Uneori ajunge un singur lucru nou, ca să simți diferența diseară.',
+        align: 'center',
+        surface: 'soft',
+      }),
+      row('O pernă nouă', 'Dacă rămâne turtită după ce o scuturi, probabil i-a venit timpul.', {}, /pern/i),
+      row('Un cearșaf care stă pe loc', 'Cel cu elastic nu se strânge noaptea sub tine.', { imageSide: 'right' }, /elastic|cear[sș]af/i),
+      products(2, { sectionTitle: 'Mici și la îndemână' }),
+    ],
+  },
+  {
+    id: 'din-atelier',
+    name: 'Din atelierul nostru',
+    category: 'noutati',
+    when: 'Povestești cum se face un produs. Merge cel mai bine cu fotografiile voastre.',
+    subject: 'Cum se face o lenjerie la noi',
+    preheader: 'O scurtă vizită în atelier',
+    colors: LINEN,
+    font: 'serif',
+    blocks: ({ block, products }) => [
+      block('hero', {
+        eyebrow: 'Din atelier',
+        headline: 'Cum se face o lenjerie la noi',
+        subheadline: 'Te luăm cu noi câteva minute, de la material până la colet.',
+        ctaLabel: '',
+        surface: 'soft',
+      }),
+      block('text', { heading: '1. Materialul', body: '[completează: de unde vine și cum îl alegeți]', imageSide: 'left' }),
+      block('text', { heading: '2. Croitul și cusutul', body: '[completează: cine lucrează și la ce sunt atenți]', imageSide: 'right' }),
+      block('text', { heading: '3. Ultima verificare', body: '[completează: ce verificați înainte să plece coletul]', imageSide: 'left' }),
+      products(2, { sectionTitle: 'Făcute de noi' }),
+    ],
+  },
+  {
     id: 'reduceri',
     name: 'Reduceri',
     category: 'oferte',
@@ -187,6 +281,33 @@ export const TEMPLATE_STARTERS: ReadonlyArray<TemplateStarter> = [
     ],
   },
   {
+    id: 'acces-inainte',
+    name: 'Intri înaintea tuturor',
+    category: 'oferte',
+    when: 'Clienții fideli văd oferta cu adevărat mai devreme decât ceilalți.',
+    subject: 'Pentru tine, oferta începe mai devreme',
+    preheader: 'Ai timp să alegi în liniște, înaintea tuturor',
+    colors: PLUM,
+    font: 'serif',
+    reducedOnly: true,
+    blocks: ({ block, products }) => [
+      block('hero', {
+        eyebrow: 'Doar pentru clienții noștri',
+        headline: 'Intri înaintea tuturor',
+        subheadline: 'Ai mai cumpărat de la noi, așa că vezi prima oferta. Pentru ceilalți începe pe [completează: data].',
+        ctaLabel: 'Alege în liniște',
+        surface: 'brand',
+      }),
+      products(4, { sectionTitle: 'Deja la preț redus' }),
+      block('text', {
+        heading: 'Mulțumim că ești cu noi',
+        body: 'Dacă vrei un sfat înainte să alegi, răspunde la acest email.',
+        align: 'center',
+        surface: 'soft',
+      }),
+    ],
+  },
+  {
     id: 'black-friday',
     name: 'Black Friday',
     category: 'oferte',
@@ -228,6 +349,60 @@ export const TEMPLATE_STARTERS: ReadonlyArray<TemplateStarter> = [
       block('urgency', {
         headline: 'Comandă până pe [completează: data], ca să ajungă la timp',
         tone: 'brand',
+      }),
+    ],
+  },
+  {
+    id: 'cadouri-pe-persoane',
+    name: 'Câte un cadou pentru fiecare',
+    category: 'sarbatori',
+    when: 'Ajuți clienta să găsească repede cadoul potrivit pentru cineva anume.',
+    subject: 'Un cadou pentru fiecare de pe listă',
+    preheader: 'Pentru mama, pentru cei mici și pentru tine',
+    colors: CHRISTMAS,
+    font: 'serif',
+    blocks: ({ block, row, products }) => [
+      block('hero', {
+        eyebrow: 'Idei de cadouri',
+        headline: 'Un cadou pentru fiecare de pe listă',
+        subheadline: 'Lucruri care se folosesc seară de seară, nu doar în ziua în care se despachetează.',
+        ctaLabel: 'Vezi toate ideile',
+        surface: 'brand',
+      }),
+      row('Pentru mama', '[completează: produsul și de ce i-ar plăcea]'),
+      row('Pentru cine este mereu înfrigurat', '[completează: produsul și de ce ține de cald]', { imageSide: 'right' }, /pilot|p[aă]tur|cocolino|plapum/i),
+      row('Pentru tinerii care s-au mutat', '[completează: produsul și de ce le-ar prinde bine]'),
+      row('Și ceva pentru tine', '[completează: un mic răsfăț]', { imageSide: 'right' }),
+      products(2, { sectionTitle: 'Dacă încă nu te-ai hotărât' }),
+      block('urgency', { headline: 'Comandă până pe [completează: data], ca să ajungă la timp', tone: 'brand' }),
+    ],
+  },
+  {
+    id: 'ultima-zi-livrare',
+    name: 'Până când mai comanzi',
+    category: 'sarbatori',
+    when: 'Se apropie o sărbătoare și oamenii întreabă dacă mai ajunge coletul.',
+    subject: 'Până când mai poți comanda',
+    preheader: 'Zilele de livrare și ce mai avem în stoc',
+    font: 'sans',
+    blocks: ({ block, products }) => [
+      block('text', {
+        heading: 'Până când mai poți comanda',
+        body: 'Curierii sunt aglomerați în această perioadă. Cu cât comanzi mai devreme, cu atât ești mai liniștită.',
+        align: 'center',
+        surface: 'soft',
+      }),
+      block('urgency', {
+        badge: 'Ultima zi de comandă',
+        headline: '[completează: ziua și ora]',
+        subtext: 'pentru colete care ajung până la [completează: sărbătoarea]',
+        tone: 'brand',
+      }),
+      products(4, { sectionTitle: 'În stoc acum' }),
+      block('text', {
+        heading: 'Nu mai ajunge la timp?',
+        body: 'Sună-ne sau răspunde la acest email. Îți spunem cinstit ce se mai poate face.',
+        align: 'center',
       }),
     ],
   },
@@ -301,6 +476,30 @@ export const TEMPLATE_STARTERS: ReadonlyArray<TemplateStarter> = [
     ],
   },
   {
+    id: 'patul-pe-straturi',
+    name: 'Patul pe straturi',
+    category: 'sarbatori',
+    when: 'Arăți cum se îmbracă patul iarna și ce se mai poate adăuga.',
+    subject: 'Ți-e frig noaptea? Mai pune un strat',
+    preheader: 'Nu ai nevoie neapărat de altă pilotă',
+    colors: LINEN,
+    font: 'serif',
+    blocks: ({ block, hero, row, products }) => [
+      hero({
+        eyebrow: 'Pentru nopțile reci',
+        headline: 'Păstrează ce ai. Mai pune un strat.',
+        subheadline: 'Straturile subțiri se scot ușor când se încălzește. Uite cum le așezăm noi.',
+        ctaLabel: '',
+        surface: 'soft',
+      }),
+      row('1. Lenjeria', 'Stratul care îți atinge pielea. Iarna, finetul este mai plăcut la atingere când te bagi în pat.', {}, /finet|lenjerie/i),
+      row('2. Pilota', 'Scutur-o înainte de culcare, ca umplutura să se așeze uniform.', { imageSide: 'right' }, /pilot|plapum/i),
+      row('3. Cuvertura sau pătura', 'O pui peste pilotă în nopțile cele mai reci și o dai jos dimineața.', {}, /cuvertur|p[aă]tur|pled/i),
+      products(4, { sectionTitle: 'Alege stratul care îți lipsește' }),
+      block('benefits'),
+    ],
+  },
+  {
     id: 'primavara',
     name: 'Primăvară în dormitor',
     category: 'sarbatori',
@@ -322,6 +521,31 @@ export const TEMPLATE_STARTERS: ReadonlyArray<TemplateStarter> = [
     ],
   },
   {
+    id: 'nopti-calde',
+    name: 'Nopți calde',
+    category: 'sarbatori',
+    when: 'Vara, când pilota groasă nu mai e de suportat.',
+    subject: 'Pentru nopțile prea calde',
+    preheader: 'Țesături subțiri, în care te odihnești',
+    colors: SUMMER,
+    font: 'sans',
+    blocks: ({ block, hero, products }) => [
+      hero({
+        headline: 'Prea cald ca să dormi?',
+        subheadline: 'Lenjerii ușoare și pilote subțiri, pentru nopțile de vară.',
+        ctaLabel: 'Vezi modelele de vară',
+        surface: 'brand',
+        imagePosition: 'bottom',
+      }),
+      block('text', {
+        heading: 'Trei obiceiuri care ajută',
+        body: 'Ține draperiile trase în timpul zilei.\n\nAerisește seara, după ce se răcorește.\n\nLasă pe pat doar un cearșaf sau o pilotă subțire.',
+        surface: 'soft',
+      }),
+      products(4, { sectionTitle: 'Ușoare, pentru vară' }),
+    ],
+  },
+  {
     id: 'multumim',
     name: 'Mulțumim',
     category: 'clienti',
@@ -338,6 +562,75 @@ export const TEMPLATE_STARTERS: ReadonlyArray<TemplateStarter> = [
       }),
       products(2, { sectionTitle: 'S-ar potrivi cu ce ai deja' }),
       block('benefits'),
+    ],
+  },
+  {
+    id: 'bun-venit',
+    name: 'Bun venit',
+    category: 'clienti',
+    when: 'Primul email pentru cine s-a abonat de curând.',
+    subject: 'Bine ai venit la noi',
+    preheader: 'Cine suntem și cum te putem ajuta',
+    font: 'serif',
+    blocks: ({ block, hero, row, products }) => [
+      hero({
+        headline: 'Bine ai venit!',
+        subheadline: 'Ne bucurăm că ești aici. Îți scriem când avem modele noi, oferte sau un sfat bun pentru casă.',
+        ctaLabel: 'Uită-te prin magazin',
+        surface: 'soft',
+      }),
+      row('Cine suntem', '[completează: povestea magazinului, în două sau trei propoziții]'),
+      row('Te ajutăm să alegi', 'Nu știi ce mărime sau ce material ți se potrivește? Răspunde la acest email și îți scriem noi.', { imageSide: 'right' }),
+      products(4, { sectionTitle: 'Câteva modele, pentru început' }),
+      block('benefits'),
+    ],
+  },
+  {
+    id: 'parerea-unei-cliente',
+    name: 'Cuvintele unei cliente',
+    category: 'clienti',
+    when: 'Ai o părere adevărată și acordul clientei să o arăți.',
+    subject: 'Ce ne-a scris o clientă',
+    preheader: 'O părere adevărată despre un model de la noi',
+    colors: LINEN,
+    font: 'serif',
+    blocks: ({ block, products }) => [
+      block('hero', {
+        eyebrow: 'Ne-a scris o clientă',
+        headline: '„[completează: cuvintele ei, exact cum le-a scris]”',
+        subheadline: '[completează: prenumele și orașul, cu acordul ei]',
+        ctaLabel: '',
+        surface: 'soft',
+      }),
+      products(1, { sectionTitle: 'Modelul despre care vorbește', columns: 1, ctaLabel: 'Vezi detalii și mărimi' }),
+      block('text', {
+        heading: 'Tu ce părere ai?',
+        body: 'Dacă ai cumpărat de la noi, scrie-ne cum ți se pare. Citim fiecare răspuns.',
+        align: 'center',
+      }),
+    ],
+  },
+  {
+    id: 'cere-o-parere',
+    name: 'Cum dormi în lenjeria nouă?',
+    category: 'clienti',
+    when: 'La câteva săptămâni după comandă, ca să ceri o părere.',
+    subject: 'Cum ți se pare lenjeria?',
+    preheader: 'Ne ajută mult să știm, chiar și în două rânduri',
+    font: 'serif',
+    blocks: ({ block }) => [
+      block('text', {
+        heading: 'Cum dormi în lenjeria nouă?',
+        body: 'A trecut puțin timp de la comandă și ne-ar prinde bine părerea ta, bună sau mai puțin bună.\n\nRăspunde la acest email, chiar și în două rânduri:',
+        surface: 'soft',
+      }),
+      block('text', { heading: 'Ce îți place cel mai mult?', body: 'Materialul, culoarea, croiala sau altceva.' }),
+      block('text', { heading: 'Ce ai schimba?', body: 'Spune-ne direct. Așa facem modelele următoare mai bune.' }),
+      block('text', {
+        heading: 'Ceva nu e în regulă?',
+        body: 'Scrie-ne sau sună-ne și găsim împreună o soluție.\n\nCu drag,\n[completează: numele tău]\n{{shop_name}}',
+        surface: 'soft',
+      }),
     ],
   },
   {
@@ -415,6 +708,56 @@ export const TEMPLATE_STARTERS: ReadonlyArray<TemplateStarter> = [
     ],
   },
   {
+    id: 'doua-modele',
+    name: 'Două modele, față în față',
+    category: 'sfaturi',
+    when: 'Clientele ezită între două produse și vrei să le ajuți.',
+    subject: 'Care dintre ele ți se potrivește?',
+    preheader: 'Două modele, comparate pe scurt',
+    font: 'serif',
+    blocks: ({ block, products }) => [
+      block('text', {
+        heading: 'Care ți se potrivește?',
+        body: 'Amândouă sunt alegeri bune. Uite prin ce se deosebesc.',
+        align: 'center',
+        surface: 'soft',
+      }),
+      products(2, { sectionTitle: '' }),
+      block('text', { heading: 'Alege-l pe primul dacă', body: '[completează: pentru cine este, de exemplu cine doarme mai răcoros]' }),
+      block('spacer'),
+      block('text', { heading: 'Alege-l pe al doilea dacă', body: '[completează: pentru cine este, de exemplu cine vrea ceva gros]' }),
+      block('text', {
+        heading: 'Tot nu ești sigură?',
+        body: 'Răspunde la acest email și spune-ne cum dormi. Te ajutăm să alegi.',
+        align: 'center',
+        surface: 'soft',
+      }),
+    ],
+  },
+  {
+    id: 'camera-de-oaspeti',
+    name: 'Camera de oaspeți',
+    category: 'sfaturi',
+    when: 'Înainte de sărbători sau de vacanțe, când vine lumea în vizită.',
+    subject: 'Vin musafiri? Lista pentru camera de oaspeți',
+    preheader: 'Patru lucruri de pregătit din timp',
+    font: 'serif',
+    blocks: ({ block, hero, row, products }) => [
+      hero({
+        eyebrow: 'Vin musafiri?',
+        headline: 'Lista pentru camera de oaspeți',
+        subheadline: 'Patru lucruri de pregătit din timp, ca să nu cauți o pernă la miezul nopții.',
+        ctaLabel: '',
+      }),
+      row('1. O lenjerie de schimb', 'Ca patul să fie proaspăt, chiar dacă a dormit cineva acolo săptămâna trecută.', {}, /lenjerie/i),
+      row('2. Încă o pernă', 'Unii dorm cu capul sus, alții aproape fără pernă. Lasă-i să aleagă.', { imageSide: 'right' }, /pern/i),
+      row('3. Prosoape curate', 'Un set pentru fiecare, lăsat la vedere pe pat.', {}, /prosop|prosoape/i),
+      row('4. Ceva în plus de învelit', 'Cui îi este frig nu spune mereu. O pătură la picioarele patului rezolvă.', { imageSide: 'right' }, /p[aă]tur|cuvertur|pilot|pled/i),
+      products(2, { sectionTitle: 'Ca să ai totul pregătit' }),
+      block('benefits'),
+    ],
+  },
+  {
     id: 'ingrijire',
     name: 'Cum îngrijești așternuturile',
     category: 'sfaturi',
@@ -443,6 +786,9 @@ export const TEMPLATE_STARTERS: ReadonlyArray<TemplateStarter> = [
   },
 ];
 
+/** Pictures without a theme show bedding, so pillows and throws stay free for the rows that name them. */
+const BEDDING = /lenjerie/i;
+
 /** Builds the email of a starter, with products taken from the store's own catalogue. */
 export function buildStarter(
   starter: TemplateStarter,
@@ -456,13 +802,16 @@ export function buildStarter(
   // Each model starts from another product, so the gallery does not repeat one picture.
   const shift = pool.length ? TEMPLATE_STARTERS.indexOf(starter) % pool.length : 0;
   pool.push(...pool.splice(0, shift));
-  let next = 0;
+
+  const take = (name: RegExp) => {
+    const at = pool.findIndex((p) => name.test(p.title));
+    return at < 0 ? undefined : pool.splice(at, 1)[0];
+  };
 
   const make: Maker = {
     block: (type, values = {}) => ({ ...createBlockOfType(type, kit), ...values }) as never,
     hero: (values) => {
-      const shown = pool[next];
-      if (shown) next += 1;
+      const shown = take(BEDDING) || pool.shift();
       return {
         ...createBlockOfType('hero', kit),
         imageUrl: shown?.imageUrl || '',
@@ -470,11 +819,20 @@ export function buildStarter(
         ...values,
       } as StudioBlock;
     },
-    products: (count, values = {}) => {
-      const items = pool.slice(next, next + count);
-      next += items.length;
-      return { ...createBlockOfType('products', kit), items, ...values } as StudioBlock;
+    row: (heading, body, values = {}, photo) => {
+      const shown = photo ? take(photo) : take(BEDDING) || pool.shift();
+      return {
+        ...createBlockOfType('text', kit),
+        heading,
+        body,
+        imageUrl: shown?.imageUrl || '',
+        imageAlt: shown?.title || '',
+        imageSide: 'left',
+        ...values,
+      } as StudioBlock;
     },
+    products: (count, values = {}) =>
+      ({ ...createBlockOfType('products', kit), items: pool.splice(0, count), ...values }) as StudioBlock,
   };
 
   return {

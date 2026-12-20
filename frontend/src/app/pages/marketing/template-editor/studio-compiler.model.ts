@@ -53,6 +53,10 @@ export interface StudioTextBlock {
   ctaLabel: string;
   ctaUrl: string;
   surface?: StudioSurface;
+  /** Optional picture beside the text; on phones it sits above it. */
+  imageUrl?: string;
+  imageAlt?: string;
+  imageSide?: 'left' | 'right';
 }
 
 export interface StudioProductItem {
@@ -702,9 +706,9 @@ export function compileStudioDocumentToMjml(
         const s = c[block.surface || 'white'];
         const align = block.align === 'center' ? 'center' : 'left';
         const hasButton = Boolean(block.ctaLabel?.trim() && block.ctaUrl?.trim());
-        sections.push(
-          section(
-            column([
+        const beside = Boolean(block.imageUrl?.trim());
+        const copy = column(
+            [
               block.heading?.trim()
                 ? heading(2, block.heading, { size: 24, line: 32, color: s.text, pad: '0 0 10px', align })
                 : '',
@@ -712,11 +716,24 @@ export function compileStudioDocumentToMjml(
                 ? text(formatParagraphsHtml(block.body), { size: 17, line: 28, color: s.text, pad: hasButton ? '0 0 20px' : '0', align })
                 : '',
               hasButton ? button(block.ctaLabel, block.ctaUrl, s, align) : '',
-            ]),
-            s.bg,
-            '24px 28px',
-          ),
+            ],
+            beside ? ' width="58%" vertical-align="middle" padding="8px 12px"' : '',
         );
+        if (beside) {
+          const picture = column(
+            [
+              `<mj-image fluid-on-mobile="true" src="${at(block.imageUrl)}" alt="${at(block.imageAlt || block.heading)}"${hasButton ? ` href="${link(block.ctaUrl)}"` : ''} border-radius="8px" padding="0" />`,
+            ],
+            ' width="42%" vertical-align="middle" padding="8px 12px"',
+          );
+          // The picture comes first in the code, so phones always show it above its text.
+          sections.push(
+            section(`${picture}\n      ${copy}`, s.bg, '12px 16px')
+              .replace('<mj-section', `<mj-section${block.imageSide === 'right' ? ' direction="rtl"' : ''}`),
+          );
+        } else {
+          sections.push(section(copy, s.bg, '24px 28px'));
+        }
         break;
       }
 
