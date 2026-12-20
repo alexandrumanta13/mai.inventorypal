@@ -1449,6 +1449,7 @@ export class InventoryPalImportService {
                 smtpErrorMessage: `Promoted from externally validated typo correction of ${originalEmail}`,
               }
             : this.sendEligibilityService.buildUpdate({
+                email,
                 verificationStatus: VerificationStatus.PENDING,
                 qualityScore: 0,
               })),
@@ -1459,6 +1460,8 @@ export class InventoryPalImportService {
       await this.emailRepository.update(savedEmail.id, {
         customerId: customer.id,
         ...this.sendEligibilityService.buildUpdate({
+          email: savedEmail.email,
+          emailDomain: savedEmail.emailDomain,
           verificationStatus: savedEmail.verificationStatus,
           qualityScore: Number(savedEmail.qualityScore || 0),
           gmailCategory: savedEmail.gmailCategory,

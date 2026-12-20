@@ -125,24 +125,39 @@ describe('SendEligibilityService', () => {
     });
   });
 
-  it('allows role-based addresses (office@, contact@) for real customers while keeping non-customer role addresses in review', () => {
+  it('excludes role-based (office@, contact@, facturi@) and business/custom domains from B2C marketing while allowing consumer domains', () => {
     expect(
       service.calculate({
+        email: 'office@gmail.com',
         verificationStatus: VerificationStatus.VALID,
-        qualityScore: 80,
+        qualityScore: 85,
         isRoleBased: true,
-        hasCustomer: false,
+        hasCustomer: true,
       }),
     ).toEqual({
-      sendEligibility: SendEligibility.REVIEW,
+      sendEligibility: SendEligibility.DO_NOT_SEND,
       doNotSendReason: 'role_based',
     });
 
     expect(
       service.calculate({
+        email: 'ion.popescu@anaf.ro',
         verificationStatus: VerificationStatus.VALID,
-        qualityScore: 80,
-        isRoleBased: true,
+        qualityScore: 90,
+        isRoleBased: false,
+        hasCustomer: true,
+      }),
+    ).toEqual({
+      sendEligibility: SendEligibility.DO_NOT_SEND,
+      doNotSendReason: 'business_or_custom_domain_excluded',
+    });
+
+    expect(
+      service.calculate({
+        email: 'maria.ionescu@yahoo.it',
+        verificationStatus: VerificationStatus.VALID,
+        qualityScore: 85,
+        isRoleBased: false,
         hasCustomer: true,
       }),
     ).toEqual({

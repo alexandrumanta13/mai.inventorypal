@@ -1,6 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as mailcheck from 'mailcheck';
-import { PUBLIC_MAILBOX_DOMAINS_CORE_RO } from '@shared/email-domain-classification';
+import {
+  PUBLIC_MAILBOX_DOMAINS_CORE_RO,
+  resolveKnownProviderDomainTypo,
+} from '@shared/email-domain-classification';
 
 // CommonJS import for disposable-email-domains
 const disposableDomains = require('disposable-email-domains');
@@ -93,6 +96,7 @@ export class FilterValidator {
     'nuam.com',
     'faraemail.ro',
     'faramail.ro',
+    'id.gle',
     'localhost',
     'invalid',
   ]);
@@ -160,6 +164,13 @@ export class FilterValidator {
       'billing',
       'accounts',
       'finance',
+      'facturi',
+      'contabilitate',
+      'achizitii',
+      'secretariat',
+      'juridic',
+      'administratie',
+      'comenzi',
     ];
   }
 
@@ -395,6 +406,15 @@ export class FilterValidator {
    */
   private checkTypo(email: string): string | null {
     try {
+      const localPart = this.extractLocalPart(email);
+      const originalDomain = this.extractDomain(email);
+      if (localPart && originalDomain) {
+        const knownDomainCorrection = resolveKnownProviderDomainTypo(originalDomain);
+        if (knownDomainCorrection && knownDomainCorrection !== originalDomain) {
+          return `${localPart}@${knownDomainCorrection}`;
+        }
+      }
+
       const suggestion = mailcheck.run({
         email,
         domains: this.commonDomains,
@@ -404,7 +424,6 @@ export class FilterValidator {
         return null;
       }
 
-      const originalDomain = this.extractDomain(email);
       const suggestedDomain = this.extractDomain(suggestion.full);
 
       if (!originalDomain || !suggestedDomain || originalDomain === suggestedDomain) {

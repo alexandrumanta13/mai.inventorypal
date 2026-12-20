@@ -961,6 +961,8 @@ export class EmailVerifierService {
       // Update email record (also backfill emailDomain if null)
       const resolvedDomain = emailRecord.emailDomain || extractEmailDomain(email) || null;
       const eligibilityUpdate = this.sendEligibilityService.buildUpdate({
+        email,
+        emailDomain: resolvedDomain,
         verificationStatus: result.status,
         qualityScore: result.qualityScore,
         gmailCategory: emailRecord.gmailCategory,

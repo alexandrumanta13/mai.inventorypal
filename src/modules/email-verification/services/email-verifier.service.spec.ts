@@ -129,21 +129,32 @@ describe('EmailVerifierService', () => {
     );
   });
 
-  it('never probes outbound Port 25 when EMAIL_VERIFICATION_SMTP_ENABLED=false and queues DNS-valid customers for ZeroBounce', async () => {
+  it('never probes outbound Port 25 when EMAIL_VERIFICATION_SMTP_ENABLED=false, queuing B2C consumers for ZeroBounce and excluding B2B domains', async () => {
     const prev = process.env.EMAIL_VERIFICATION_SMTP_ENABLED;
     process.env.EMAIL_VERIFICATION_SMTP_ENABLED = 'false';
     try {
       const emailRepository = {
-        findOne: jest.fn().mockResolvedValue({
-          id: 30,
-          email: 'office@firma.ro',
-          emailDomain: null,
-          customerId: 500,
-          hasTypo: false,
-          typoSuggestion: null,
-          typoResolutionStatus: null,
-          gmailCategory: null,
-        }),
+        findOne: jest.fn()
+          .mockResolvedValueOnce({
+            id: 30,
+            email: 'maria.client@gmail.com',
+            emailDomain: null,
+            customerId: 500,
+            hasTypo: false,
+            typoSuggestion: null,
+            typoResolutionStatus: null,
+            gmailCategory: null,
+          })
+          .mockResolvedValueOnce({
+            id: 31,
+            email: 'director@firma.ro',
+            emailDomain: null,
+            customerId: 501,
+            hasTypo: false,
+            typoSuggestion: null,
+            typoResolutionStatus: null,
+            gmailCategory: null,
+          }),
         update: jest.fn().mockResolvedValue({ affected: 1 }),
       };
       const historyRepository = { save: jest.fn().mockResolvedValue({ id: 2 }) };
@@ -158,7 +169,7 @@ describe('EmailVerifierService', () => {
         {
           validate: jest.fn().mockReturnValue({
             isDisposable: false,
-            isRoleBased: true,
+            isRoleBased: false,
             hasSuggestedCorrection: false,
             suggestedEmail: null,
           }),
@@ -166,17 +177,26 @@ describe('EmailVerifierService', () => {
         new SendEligibilityService(),
       );
 
-      const result = await service.verifyEmail('office@firma.ro');
-
+      const consumerResult = await service.verifyEmail('maria.client@gmail.com');
       expect(smtpValidator.validate).not.toHaveBeenCalled();
-      expect(result.status).toBe(VerificationStatus.UNKNOWN);
+      expect(consumerResult.status).toBe(VerificationStatus.UNKNOWN);
       expect(emailRepository.update).toHaveBeenCalledWith(
         30,
         expect.objectContaining({
-          emailDomain: 'firma.ro',
+          emailDomain: 'gmail.com',
           verificationStatus: VerificationStatus.UNKNOWN,
           sendEligibility: 'review',
           doNotSendReason: 'external_validation_internal_smtp_failed',
+        }),
+      );
+
+      await service.verifyEmail('director@firma.ro');
+      expect(emailRepository.update).toHaveBeenCalledWith(
+        31,
+        expect.objectContaining({
+          emailDomain: 'firma.ro',
+          sendEligibility: 'do_not_send',
+          doNotSendReason: 'business_or_custom_domain_excluded',
         }),
       );
     } finally {

@@ -624,6 +624,8 @@ export class GmailService {
     };
 
     return this.sendEligibilityService.buildUpdate({
+      email: merged.email,
+      emailDomain: merged.emailDomain,
       verificationStatus: merged.verificationStatus,
       previousVerificationStatus: existingEmail?.verificationStatus,
       qualityScore: Number(merged.qualityScore || 0),

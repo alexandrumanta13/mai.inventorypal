@@ -17,6 +17,7 @@ import {
   SendEligibility,
 } from '@shared/enums/email-validation.enum';
 import { VerificationStatus } from '@shared/enums/verification-status.enum';
+import { CONSUMER_MAILBOX_DOMAINS } from '@shared/email-domain-classification';
 import { EmailValidationBatch } from '../entities/email-validation-batch.entity';
 import { EmailValidationEvent } from '../entities/email-validation-event.entity';
 import {
@@ -541,6 +542,9 @@ export class ZeroBounceValidationService {
       .createQueryBuilder('email')
       .where('email.email IS NOT NULL')
       .andWhere('email.email LIKE :emailPattern', { emailPattern: '%@%' })
+      .andWhere('(email.isRoleBased IS NULL OR email.isRoleBased = :falseRole)', {
+        falseRole: false,
+      })
       .andWhere('(email.lastValidationSource IS NULL OR email.lastValidationSource != :zerobounce)', {
         zerobounce: ExternalValidationProvider.ZEROBOUNCE,
       })
@@ -557,7 +561,11 @@ export class ZeroBounceValidationService {
       .addOrderBy('email.id', 'DESC');
 
     if (segment !== 'typo_resolved') {
-      query.andWhere('email.customerId IS NOT NULL');
+      query
+        .andWhere('email.customerId IS NOT NULL')
+        .andWhere('email.emailDomain IN (:...consumerDomains)', {
+          consumerDomains: [...CONSUMER_MAILBOX_DOMAINS],
+        });
     }
 
     if (segment === 'smtp_failed_internal') {

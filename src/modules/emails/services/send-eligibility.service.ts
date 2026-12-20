@@ -2,8 +2,15 @@ import { Injectable } from '@nestjs/common';
 import { Email } from '../entities/email.entity';
 import { ExternalValidationProvider, SendEligibility } from '@shared/enums/email-validation.enum';
 import { VerificationStatus } from '@shared/enums/verification-status.enum';
+import {
+  extractEmailDomain,
+  isConsumerMailboxDomain,
+  normalizeEmailDomain,
+} from '@shared/email-domain-classification';
 
 export interface SendEligibilityInput {
+  email?: string | null;
+  emailDomain?: string | null;
   verificationStatus?: VerificationStatus;
   previousVerificationStatus?: VerificationStatus;
   qualityScore?: number;
@@ -62,17 +69,21 @@ export class SendEligibilityService {
       };
     }
 
+    if (input.isRoleBased) {
+      return this.doNotSend('role_based');
+    }
+
+    const resolvedDomain = normalizeEmailDomain(
+      input.emailDomain || extractEmailDomain(input.email),
+    );
+    if (resolvedDomain && !isConsumerMailboxDomain(resolvedDomain)) {
+      return this.doNotSend('business_or_custom_domain_excluded');
+    }
+
     if (input.verificationStatus === VerificationStatus.RISKY) {
       return {
         sendEligibility: SendEligibility.REVIEW,
         doNotSendReason: 'risky',
-      };
-    }
-
-    if (input.isRoleBased && !input.hasCustomer) {
-      return {
-        sendEligibility: SendEligibility.REVIEW,
-        doNotSendReason: 'role_based',
       };
     }
 
@@ -117,6 +128,8 @@ export class SendEligibilityService {
 
   calculateForEmail(email: Partial<Email>): SendEligibilityDecision {
     return this.calculate({
+      email: email.email,
+      emailDomain: email.emailDomain,
       verificationStatus: email.verificationStatus,
       qualityScore: Number(email.qualityScore || 0),
       gmailCategory: email.gmailCategory,

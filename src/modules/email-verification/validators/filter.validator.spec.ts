@@ -169,4 +169,25 @@ describe('FilterValidator typo detection', () => {
       });
     }
   });
+
+  it('catches MX-active squatter/fat-finger provider domains, id.gle placeholders, and Romanian B2B role prefixes', () => {
+    const typoCases: Array<[string, string]> = [
+      ['ion@gmail.ro', 'ion@gmail.com'],
+      ['maria@gmail.co', 'maria@gmail.com'],
+      ['elena@gimeil.com', 'elena@gmail.com'],
+      ['vasile@yahoo.co', 'vasile@yahoo.com'],
+      ['ana@icloud.ro', 'ana@icloud.com'],
+      ['dan@ucloud.com', 'dan@icloud.com'],
+      ['alin@gmail.comi', 'alin@gmail.com'],
+      ['radu@yahoo.comn', 'radu@yahoo.com'],
+    ];
+    for (const [bad, expected] of typoCases) {
+      const res = validator.validate(bad);
+      expect({ bad, suggested: res.suggestedEmail }).toEqual({ bad, suggested: expected });
+    }
+
+    expect(validator.validate('relay123@id.gle').isProfaneOrPlaceholder).toBe(true);
+    expect(validator.validate('facturi@gmail.com').isRoleBased).toBe(true);
+    expect(validator.validate('contabilitate@yahoo.com').isRoleBased).toBe(true);
+  });
 });

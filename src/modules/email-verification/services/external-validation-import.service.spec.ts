@@ -120,17 +120,25 @@ describe('ExternalValidationImportService', () => {
     );
   });
 
-  it('maps catch-all results to review', async () => {
-    emailRepository.findOne.mockResolvedValueOnce({
-      id: 125,
-      email: 'catchall@example.com',
-      verificationStatus: VerificationStatus.RISKY,
-      qualityScore: 50,
-      hasTypo: true,
-    });
+  it('maps catch-all results on consumer domains to review while excluding business domains', async () => {
+    emailRepository.findOne
+      .mockResolvedValueOnce({
+        id: 125,
+        email: 'catchall@yahoo.com',
+        verificationStatus: VerificationStatus.RISKY,
+        qualityScore: 50,
+        hasTypo: true,
+      })
+      .mockResolvedValueOnce({
+        id: 126,
+        email: 'angajat@firma.ro',
+        verificationStatus: VerificationStatus.UNKNOWN,
+        qualityScore: 50,
+        hasTypo: false,
+      });
 
     const result = await service.importCsv({
-      csv: 'email,status\ncatchall@example.com,catch-all\n',
+      csv: 'email,status\ncatchall@yahoo.com,catch-all\nangajat@firma.ro,valid\n',
       dryRun: true,
     });
 
@@ -139,6 +147,12 @@ describe('ExternalValidationImportService', () => {
       action: 'would_update_email',
       sendEligibility: SendEligibility.REVIEW,
       reasonCode: 'external_validation_catch_all',
+    });
+    expect(result.rows[1]).toMatchObject({
+      mappedStatus: EmailValidationMappedStatus.VALID,
+      action: 'would_update_email',
+      sendEligibility: SendEligibility.DO_NOT_SEND,
+      reasonCode: 'business_or_custom_domain_excluded',
     });
     expect(emailRepository.update).not.toHaveBeenCalled();
   });

@@ -13,6 +13,7 @@ import {
 import { VerificationStatus } from '@shared/enums/verification-status.enum';
 import {
   extractEmailDomain,
+  isConsumerMailboxDomain,
   isPublicMailboxDomain,
 } from '@shared/email-domain-classification';
 import { EmailValidationBatch } from '../entities/email-validation-batch.entity';
@@ -450,6 +451,39 @@ export class ExternalValidationImportService {
         reasonCode: protectedReason,
         typoResolutionNote: emailRecord.typoResolutionNote || null,
         smtpErrorMessage: `External validation did not override protected suppression: ${protectedReason}`,
+      };
+    }
+
+    if (emailRecord.isRoleBased && !providerRequiresBlocking) {
+      return {
+        verificationStatus: emailRecord.verificationStatus || VerificationStatus.RISKY,
+        qualityScore: Number(emailRecord.qualityScore || 0),
+        hasValidSyntax: true,
+        hasValidDns: emailRecord.hasValidDns,
+        hasValidSmtp: emailRecord.hasValidSmtp,
+        isDisposable: emailRecord.isDisposable,
+        hasTypo: emailRecord.hasTypo,
+        sendEligibility: SendEligibility.DO_NOT_SEND,
+        reasonCode: 'role_based',
+        typoResolutionNote: emailRecord.typoResolutionNote || null,
+        smtpErrorMessage: 'Role-based B2B email address excluded from marketing',
+      };
+    }
+
+    const targetDomain = extractEmailDomain(inputEmail || emailRecord.email);
+    if (targetDomain && !isConsumerMailboxDomain(targetDomain) && !providerRequiresBlocking) {
+      return {
+        verificationStatus: emailRecord.verificationStatus || VerificationStatus.UNKNOWN,
+        qualityScore: Number(emailRecord.qualityScore || 0),
+        hasValidSyntax: true,
+        hasValidDns: emailRecord.hasValidDns,
+        hasValidSmtp: emailRecord.hasValidSmtp,
+        isDisposable: emailRecord.isDisposable,
+        hasTypo: false,
+        sendEligibility: SendEligibility.DO_NOT_SEND,
+        reasonCode: 'business_or_custom_domain_excluded',
+        typoResolutionNote: emailRecord.typoResolutionNote || null,
+        smtpErrorMessage: `Business or non-consumer domain (${targetDomain}) excluded from B2C marketing`,
       };
     }
 
