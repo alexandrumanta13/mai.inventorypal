@@ -282,6 +282,30 @@ export class MarketingAnalyticsService {
       sentCount: sent || (byRecipientStatus.simulated || 0),
     });
 
+    const [hygieneExtraRows] = await Promise.all([
+      this.dataSource
+        .query(
+          `
+            SELECT
+              COALESCE((
+                SELECT COUNT(DISTINCT COALESCE(me.recipientId, me.emailId, me.recipientEmail))
+                FROM marketing_events me
+                WHERE me.campaignId = ? AND me.suppressionReason = 'marketing_repeated_soft_bounce'
+              ), 0) AS repeatedSoftBounceBlocked,
+              COALESCE((
+                SELECT COUNT(DISTINCT brc.bouncedEmail)
+                FROM bounce_recovery_candidates brc
+                INNER JOIN marketing_campaign_recipients mcr
+                  ON LOWER(TRIM(mcr.recipientEmail)) = LOWER(TRIM(brc.bouncedEmail))
+                WHERE mcr.campaignId = ? AND mcr.status = 'bounced' AND brc.status = 'pending'
+              ), 0) AS recoveryCandidates
+          `,
+          [campaign.id, campaign.id],
+        )
+        .catch(() => [{ repeatedSoftBounceBlocked: 0, recoveryCandidates: 0 }]),
+    ]);
+    const hygieneExtra = hygieneExtraRows?.[0] || {};
+
     return {
       campaignId: Number(campaign.id),
       status: campaign.status,
@@ -302,6 +326,15 @@ export class MarketingAnalyticsService {
       pausedReason: campaign.pausedReason || null,
       attributionConfigured,
       attribution,
+      hygiene: {
+        confirmedActiveCount: targetRecipientEmails.length,
+        cleanedHardBounceCount: hardBounces,
+        quarantinedSoftBounceCount: softBounces,
+        repeatedSoftBounceBlockedCount: Number(hygieneExtra.repeatedSoftBounceBlocked || 0),
+        unsubscribedStoreCount: unsubscribes,
+        complainedGlobalCount: complaints,
+        recoveryCandidatesCount: Number(hygieneExtra.recoveryCandidates || 0),
+      },
     };
   }
 

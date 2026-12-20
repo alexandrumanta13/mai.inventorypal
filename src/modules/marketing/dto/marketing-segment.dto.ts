@@ -183,10 +183,27 @@ export class UpdateMarketingSegmentDto {
 }
 
 export class SplitMarketingSegmentDto {
+  @IsOptional()
   @IsInt()
   @Min(2)
-  @Max(20)
-  parts: number;
+  @Max(60)
+  parts?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(25)
+  @Max(10000)
+  batchSize?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  maxBatches?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  onlySafeToSend?: boolean;
 
   @IsOptional()
   @IsString()

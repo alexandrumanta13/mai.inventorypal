@@ -41,15 +41,25 @@ describe('MarketingEventsService', () => {
     });
   });
 
-  it('moves a safe email to review after a soft bounce', () => {
-    const result = transition({
+  it('moves a safe email to review after a soft bounce and escalates to do_not_send on 3rd soft bounce', () => {
+    const first = transition({
       verificationStatus: VerificationStatus.VALID,
       qualityScore: 90,
       sendEligibility: SendEligibility.SAFE_TO_SEND,
       doNotSendReason: null,
     }, dto({ eventType: MarketingEventType.BOUNCE, bounceType: MarketingBounceType.SOFT }));
-    expect(result.update.sendEligibility).toBe(SendEligibility.REVIEW);
-    expect(result.update.doNotSendReason).toBe('marketing_soft_bounce');
+    expect(first.update.sendEligibility).toBe(SendEligibility.REVIEW);
+    expect(first.update.doNotSendReason).toBe('marketing_soft_bounce');
+
+    const third = (service as any).buildEmailTransition({
+      verificationStatus: VerificationStatus.RISKY,
+      qualityScore: 45,
+      sendEligibility: SendEligibility.REVIEW,
+      doNotSendReason: 'marketing_soft_bounce',
+    }, dto({ eventType: MarketingEventType.BOUNCE, bounceType: MarketingBounceType.SOFT }), null, 2);
+    expect(third.update.sendEligibility).toBe(SendEligibility.DO_NOT_SEND);
+    expect(third.update.verificationStatus).toBe(VerificationStatus.INVALID);
+    expect(third.update.doNotSendReason).toBe('marketing_repeated_soft_bounce');
   });
 
   it('does not weaken an existing do-not-send state after a soft bounce', () => {

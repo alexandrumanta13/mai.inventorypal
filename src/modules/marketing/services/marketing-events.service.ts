@@ -11,6 +11,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, timingSafeEqual } from 'crypto';
 import { DataSource, EntityManager, QueryFailedError, Repository } from 'typeorm';
 import { Domain } from '@modules/domains/entities/domain.entity';
+import { BounceRecoveryService } from '@modules/email-verification/services/bounce-recovery.service';
 import { Email } from '@modules/emails/entities/email.entity';
 import { SendEligibility } from '@shared/enums/email-validation.enum';
 import { VerificationStatus } from '@shared/enums/verification-status.enum';
@@ -48,6 +49,8 @@ export class MarketingEventsService {
     private readonly configService: ConfigService,
     @Optional()
     private readonly consentService?: MarketingConsentService,
+    @Optional()
+    private readonly bounceRecoveryService?: BounceRecoveryService,
   ) {}
 
   async list(options: {
@@ -110,7 +113,7 @@ export class MarketingEventsService {
     }
 
     try {
-      return await this.dataSource.transaction(async (manager) => {
+      const txResult = await this.dataSource.transaction(async (manager) => {
         const events = manager.getRepository(MarketingEvent);
         const existing = await events.findOne({
           where: { provider: dto.provider, providerEventId: dto.providerEventId.trim() },
@@ -137,8 +140,17 @@ export class MarketingEventsService {
         let email = recipient?.emailId
           ? await emails.findOne({ where: { id: recipient.emailId } })
           : await emails.findOne({ where: { email: normalizedEmail } });
+        const priorSoftBounces =
+          dto.eventType === MarketingEventType.BOUNCE && dto.bounceType === MarketingBounceType.SOFT
+            ? await this.countPriorSoftBounces(events, normalizedEmail, email?.id)
+            : 0;
         const before = this.emailState(email);
-        const transition = this.buildEmailTransition(email, dto, store.shopDomain);
+        const transition = this.buildEmailTransition(
+          email,
+          dto,
+          store.shopDomain,
+          priorSoftBounces,
+        );
         let emailUpdated = false;
         let perStoreUnsubscribeApplied = false;
 
@@ -194,7 +206,9 @@ export class MarketingEventsService {
           recipientEmail: normalizedEmail,
           occurredAt: new Date(dto.occurredAt || Date.now()),
           processingStatus: 'processed',
-          suppressionApplied: (emailUpdated || perStoreUnsubscribeApplied) && this.isSuppressingEvent(dto),
+          suppressionApplied:
+            (emailUpdated || perStoreUnsubscribeApplied)
+            && (this.isSuppressingEvent(dto) || transition.suppressionReason === 'marketing_repeated_soft_bounce'),
           suppressionReason: transition.suppressionReason,
           ...this.eventStateColumns(before, this.emailState(email)),
           rawPayload: dto.rawPayload || null,
@@ -204,6 +218,28 @@ export class MarketingEventsService {
         await this.updateCampaignCountersAndCircuitBreaker(manager, resolvedCampaignId, dto);
         return { event, duplicate: false, emailUpdated };
       });
+
+      if (
+        !txResult.duplicate
+        && dto.eventType === MarketingEventType.BOUNCE
+        && dto.bounceType === MarketingBounceType.HARD
+        && this.bounceRecoveryService
+      ) {
+        try {
+          await this.bounceRecoveryService.createCandidateFromBounce(
+            dto.recipientEmail.trim().toLowerCase(),
+            {
+              source: 'marketing_campaign_hard_bounce',
+              bouncedAt: new Date(dto.occurredAt || Date.now()),
+              messageId: dto.providerMessageId,
+            },
+          );
+        } catch {
+          // Never fail webhook acknowledgement if secondary typo recovery lookup fails
+        }
+      }
+
+      return txResult;
     } catch (error) {
       if (this.isDuplicateKey(error)) {
         const event = await this.eventRepository.findOne({
@@ -299,10 +335,31 @@ export class MarketingEventsService {
     return { domainId, shopDomain };
   }
 
+  private async countPriorSoftBounces(
+    events: Repository<MarketingEvent>,
+    normalizedEmail: string,
+    emailId?: number | null,
+  ): Promise<number> {
+    if (typeof events?.count !== 'function') return 0;
+    try {
+      return await events.count({
+        where: emailId
+          ? [
+              { emailId, eventType: MarketingEventType.BOUNCE, eventSubtype: MarketingBounceType.SOFT },
+              { recipientEmail: normalizedEmail, eventType: MarketingEventType.BOUNCE, eventSubtype: MarketingBounceType.SOFT },
+            ]
+          : { recipientEmail: normalizedEmail, eventType: MarketingEventType.BOUNCE, eventSubtype: MarketingBounceType.SOFT },
+      });
+    } catch {
+      return 0;
+    }
+  }
+
   private buildEmailTransition(
     email: Email | null,
     dto: IngestMarketingEventDto,
     shopDomain: string | null = null,
+    priorSoftBounces = 0,
   ): EmailTransition {
     const reasonBefore = email?.doNotSendReason || '';
     const alreadyBlocked = email?.sendEligibility === SendEligibility.DO_NOT_SEND;
@@ -315,6 +372,21 @@ export class MarketingEventsService {
     }
     if (dto.eventType === MarketingEventType.BOUNCE && dto.bounceType === MarketingBounceType.SOFT) {
       if (alreadyBlocked) return { update: null, suppressionReason: reasonBefore || null };
+      if (priorSoftBounces >= 2) {
+        return {
+          update: {
+            verificationStatus: VerificationStatus.INVALID,
+            qualityScore: 0,
+            hasValidSmtp: false,
+            smtpResultCode: 'marketing_repeated_soft_bounce',
+            smtpErrorMessage: '3+ consecutive soft bounces across marketing campaigns',
+            sendEligibility: SendEligibility.DO_NOT_SEND,
+            doNotSendReason: 'marketing_repeated_soft_bounce',
+            lastVerifiedAt: new Date(dto.occurredAt || Date.now()),
+          },
+          suppressionReason: 'marketing_repeated_soft_bounce',
+        };
+      }
       return {
         update: {
           verificationStatus: VerificationStatus.RISKY,

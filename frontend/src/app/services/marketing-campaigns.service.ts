@@ -3,7 +3,15 @@ import { Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 import { MarketingTemplate, MarketingTemplateVersion } from './marketing-templates.service';
 
-export type MarketingCampaignStatus = 'draft' | 'ready' | 'paused' | 'completed' | 'cancelled';
+export type MarketingCampaignStatus =
+  | 'draft'
+  | 'ready'
+  | 'scheduled'
+  | 'sending'
+  | 'paused'
+  | 'completed'
+  | 'cancelled';
+
 export type MarketingRecipientStatus =
   | 'eligible'
   | 'simulated'
@@ -23,11 +31,28 @@ export type MarketingPermissionFilter =
   | 'unknown';
 
 export interface MarketingAudienceFilter {
+  domainId?: number;
+  shopDomain?: string;
   emailDomain?: string;
   acquisitionSource?: string;
   minQualityScore?: number;
   customerOnly?: boolean;
   marketingPermission?: MarketingPermissionFilter | '';
+  orderedWithinDays?: number;
+  notOrderedWithinDays?: number;
+  minOrders?: number;
+  maxOrders?: number;
+  minTotalSpent?: number;
+  maxTotalSpent?: number;
+  minAverageOrderValue?: number;
+  openedWithinDays?: number;
+  clickedWithinDays?: number;
+  city?: string;
+  state?: string;
+  includeSegmentIds?: number[];
+  excludeSegmentIds?: number[];
+  skipEmailedWithinDays?: number;
+  confirmRiskySegments?: boolean;
   limit?: number;
 }
 
@@ -35,6 +60,8 @@ export interface MarketingCampaign {
   id: number;
   name: string;
   status: MarketingCampaignStatus;
+  domainId?: number | null;
+  shopDomain?: string | null;
   templateId: number;
   templateVersionId: number;
   templateChecksum: string;
@@ -45,6 +72,19 @@ export interface MarketingCampaign {
   dryRunAt: string | null;
   dryRunEligibleCount: number;
   dryRunSuppressedCount: number;
+  scheduledAt?: string | null;
+  scheduleTimezone?: string | null;
+  batchSize?: number;
+  batchIntervalSeconds?: number;
+  sentCount?: number;
+  deliveredCount?: number;
+  uniqueOpenCount?: number;
+  uniqueClickCount?: number;
+  hardBounceCount?: number;
+  softBounceCount?: number;
+  complaintCount?: number;
+  unsubscribeCount?: number;
+  pausedReason?: string | null;
   revision: number;
   createdBy: string;
   createdAt: string;
@@ -53,20 +93,31 @@ export interface MarketingCampaign {
   templateVersion: MarketingTemplateVersion;
 }
 
+export interface SegmentBreakdownItem {
+  segmentId: number;
+  name: string;
+  total: number;
+  unique: number;
+  isRiskyName: boolean;
+}
+
 export interface MarketingAudiencePreview {
-  filter: Required<Omit<MarketingAudienceFilter, 'marketingPermission'>> & {
-    emailDomain: string | null;
-    acquisitionSource: string | null;
-    marketingPermission: string | null;
-  };
+  filter: Record<string, any>;
   total: number;
   eligible: number;
   technicallySafe?: number;
   excluded: number;
   snapshotSize: number;
+  overLimitCount?: number;
+  withoutPermissionCount?: number;
+  skippedRecentEmailCount?: number;
+  excludedBySegmentsCount?: number;
   byEligibility: Record<'safe_to_send' | 'review' | 'pending' | 'do_not_send', number>;
   byPermission?: Record<string, number>;
   permissionMarked?: number;
+  segmentBreakdown?: SegmentBreakdownItem[];
+  hasRiskySegments?: boolean;
+  riskySegments?: Array<{ segmentId: number; name: string; sourceLabel: string | null }>;
 }
 
 export interface MarketingAudienceSnapshot {
@@ -109,6 +160,97 @@ export interface MarketingDryRunResult {
   suppressed: number;
 }
 
+export interface MarketingSegment {
+  id: number;
+  name: string;
+  description: string | null;
+  domainId: number | null;
+  shopDomain: string | null;
+  matchMode: 'all' | 'any';
+  conditions: Array<{ field: string; operator?: string; value: any }> | null;
+  sourceType: 'rules' | 'manual_upload' | 'split';
+  sourceLabel: string | null;
+  isLocked: boolean;
+  lockedAt: string | null;
+  cachedCount: number;
+  isRiskyName: boolean;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MarketingSegmentTraceability {
+  segmentId: number;
+  isBatch: boolean;
+  campaignsCount: number;
+  lastCampaignId: number | null;
+  lastCampaignName: string | null;
+  lastCampaignStatus: string | null;
+  lastUsedAt: string | null;
+  lockedMembersTotal: number;
+  activeSafeMembers: number;
+  cleanedPostSendMembers: number;
+  confirmedActiveMembers: number;
+}
+
+export interface DomainWarmupState {
+  id: number;
+  domainId: number;
+  shopDomain: string;
+  warmupStage: number;
+  dailyCap: number;
+  sentToday: number;
+  sentTodayDate: string | null;
+  maxUnengagedSharePercent: number;
+  autoAdvanceEnabled: boolean;
+  circuitBreakerTrippedAt: string | null;
+  circuitBreakerReason: string | null;
+}
+
+export interface CampaignResultsReport {
+  campaignId: number;
+  status: string;
+  shopDomain: string;
+  snapshotCount: number;
+  simulated: number;
+  suppressed: number;
+  sent: number;
+  delivered: number;
+  uniqueOpens: number;
+  totalOpens: number;
+  uniqueClicks: number;
+  totalClicks: number;
+  unsubscribes: number;
+  complaints: number;
+  hardBounces: number;
+  softBounces: number;
+  pausedReason: string | null;
+  attributionConfigured: boolean;
+  attribution: {
+    windowDays: number;
+    lastClick: { orders: number; revenueRon: number; revenuePer1000SentRon: number };
+    viewThroughOpen: { orders: number; revenueRon: number };
+    combinedOpenOrClick: { orders: number; revenueRon: number; revenuePer1000SentRon: number };
+  };
+  hygiene?: {
+    confirmedActiveCount: number;
+    cleanedHardBounceCount: number;
+    quarantinedSoftBounceCount: number;
+    repeatedSoftBounceBlockedCount: number;
+    unsubscribedStoreCount: number;
+    complainedGlobalCount: number;
+    recoveryCandidatesCount: number;
+  };
+}
+
+export interface OpensByHourResponse {
+  timezone: string;
+  totalEvents: number;
+  recommendedHour: number;
+  recommendedLabel: string;
+  hours: Array<{ hour: number; label: string; opens: number; clicks: number }>;
+}
+
 @Injectable({ providedIn: 'root' })
 export class MarketingCampaignsService {
   constructor(private readonly http: HttpClient) {}
@@ -121,8 +263,32 @@ export class MarketingCampaignsService {
     return this.http.get<MarketingCampaign>(`/api/marketing/campaigns/${id}`);
   }
 
-  create(name: string, templateId: number): Observable<MarketingCampaign> {
-    return this.http.post<MarketingCampaign>('/api/marketing/campaigns', { name, templateId });
+  create(
+    name: string,
+    templateId: number,
+    domainId?: number,
+    audienceFilter?: MarketingAudienceFilter,
+  ): Observable<MarketingCampaign> {
+    return this.http.post<MarketingCampaign>('/api/marketing/campaigns', {
+      name,
+      templateId,
+      ...(domainId ? { domainId } : {}),
+      ...(audienceFilter ? { audienceFilter } : {}),
+    });
+  }
+
+  updateDraft(
+    id: number,
+    payload: {
+      revision: number;
+      name?: string;
+      domainId?: number | null;
+      templateId?: number;
+      audienceFilter?: MarketingAudienceFilter | null;
+      confirmRiskySegments?: boolean;
+    },
+  ): Observable<MarketingCampaign> {
+    return this.http.patch<MarketingCampaign>(`/api/marketing/campaigns/${id}`, payload);
   }
 
   preview(id: number, filter: MarketingAudienceFilter): Observable<MarketingAudiencePreview> {
@@ -152,5 +318,87 @@ export class MarketingCampaignsService {
       `/api/marketing/campaigns/${id}/dry-run`,
       {},
     );
+  }
+
+  schedule(
+    id: number,
+    payload: {
+      scheduledAt?: string;
+      scheduleTimezone?: string;
+      batchSize?: number;
+      batchIntervalSeconds?: number;
+      rehearsal?: boolean;
+    },
+  ): Observable<any> {
+    return this.http.post(`/api/marketing/campaigns/${id}/schedule`, payload);
+  }
+
+  pause(id: number): Observable<MarketingCampaign> {
+    return this.http.post<MarketingCampaign>(`/api/marketing/campaigns/${id}/pause`, {});
+  }
+
+  cancel(id: number): Observable<MarketingCampaign> {
+    return this.http.post<MarketingCampaign>(`/api/marketing/campaigns/${id}/cancel`, {});
+  }
+
+  results(id: number): Observable<CampaignResultsReport> {
+    return this.http.get<CampaignResultsReport>(`/api/marketing/campaigns/${id}/results`);
+  }
+
+  listSegments(domainId?: number): Observable<MarketingSegment[]> {
+    let params = new HttpParams();
+    if (domainId) params = params.set('domainId', String(domainId));
+    return this.http.get<MarketingSegment[]>('/api/marketing/segments', { params });
+  }
+
+  segmentTraceability(domainId?: number): Observable<MarketingSegmentTraceability[]> {
+    let params = new HttpParams();
+    if (domainId) params = params.set('domainId', String(domainId));
+    return this.http.get<MarketingSegmentTraceability[]>(
+      '/api/marketing/segments/traceability',
+      { params },
+    );
+  }
+
+  createSegment(payload: {
+    name: string;
+    description?: string;
+    domainId?: number;
+    sourceType?: 'rules' | 'manual_upload';
+    sourceLabel?: string;
+    conditions?: Array<{ field: string; operator?: string; value: any }>;
+    emails?: string[];
+    isLocked?: boolean;
+  }): Observable<MarketingSegment> {
+    return this.http.post<MarketingSegment>('/api/marketing/segments', payload);
+  }
+
+  splitSegment(
+    id: number,
+    payload: {
+      batchSize?: number;
+      parts?: number;
+      maxBatches?: number;
+      onlySafeToSend?: boolean;
+      namePrefix?: string;
+    },
+  ): Observable<MarketingSegment[]> {
+    return this.http.post<MarketingSegment[]>(`/api/marketing/segments/${id}/split`, payload);
+  }
+
+  deleteSegment(id: number): Observable<{ deleted: true; id: number }> {
+    return this.http.delete<{ deleted: true; id: number }>(`/api/marketing/segments/${id}`);
+  }
+
+  listWarmup(): Observable<DomainWarmupState[]> {
+    return this.http.get<DomainWarmupState[]>('/api/marketing/warmup');
+  }
+
+  opensByHour(domainId?: number): Observable<OpensByHourResponse> {
+    let params = new HttpParams();
+    if (domainId) params = params.set('domainId', String(domainId));
+    return this.http.get<OpensByHourResponse>('/api/marketing/analytics/opens-by-hour', {
+      params,
+    });
   }
 }

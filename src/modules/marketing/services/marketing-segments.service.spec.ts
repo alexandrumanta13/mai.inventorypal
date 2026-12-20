@@ -186,5 +186,15 @@ describe('MarketingSegmentsService & CRM SQL helper', () => {
     expect(parts[0].isLocked).toBe(true);
     expect(parts[1].name).toBe('Cumpărători 60z — Partea 2/2');
     expect(parts[1].cachedCount).toBe(2);
+
+    const batches = await service.split(
+      10,
+      { batchSize: 25, maxBatches: 5 },
+      'alex@fabricadeasternuturi.ro',
+    );
+    expect(batches).toHaveLength(1);
+    expect(batches[0].name).toBe('Cumpărători 60z — Batch #01 (5)');
+    expect(batches[0].sourceLabel).toBe('batch:10:1');
+    expect(batches[0].isLocked).toBe(true);
   });
 });

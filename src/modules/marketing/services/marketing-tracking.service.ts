@@ -208,6 +208,18 @@ export class MarketingTrackingService {
       `,
       [Number(payload.c), eventType, Number(payload.c)],
     );
+
+    if (payload.e) {
+      await this.dataSource.query(
+        `
+          UPDATE emails
+          SET qualityScore = GREATEST(COALESCE(qualityScore, 80), 95),
+              lastVerifiedAt = UTC_TIMESTAMP()
+          WHERE id = ? AND sendEligibility = 'safe_to_send'
+        `,
+        [Number(payload.e)],
+      );
+    }
   }
 
   private computeSignature(encodedPayload: string): string {

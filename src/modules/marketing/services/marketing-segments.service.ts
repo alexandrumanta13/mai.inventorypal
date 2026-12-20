@@ -264,30 +264,62 @@ export class MarketingSegmentsService {
     createdBy: string,
   ): Promise<MarketingSegment[]> {
     const parent = await this.findOne(id);
-    const matchingRows = await this.loadMatchingMembers(parent);
-    if (matchingRows.length < dto.parts) {
-      throw new BadRequestException(
-        `Segment has only ${matchingRows.length} contacts and cannot be split into ${dto.parts} parts.`,
-      );
+    const useFixedBatchSize = Number(dto.batchSize || 0) >= 25;
+    const onlySafe = useFixedBatchSize ? dto.onlySafeToSend !== false : Boolean(dto.onlySafeToSend);
+    const matchingRows = await this.loadMatchingMembers(parent, onlySafe);
+
+    const prefix = (dto.namePrefix?.trim() || parent.name).slice(0, 130);
+    const buckets: Array<Array<{ id: number; email: string }>> = [];
+    let isBatchMode = false;
+
+    if (useFixedBatchSize) {
+      isBatchMode = true;
+      const size = Number(dto.batchSize);
+      const maxBatches = Math.min(60, Math.max(1, Number(dto.maxBatches || 40)));
+      if (!matchingRows.length) {
+        throw new BadRequestException(
+          'Segmentul nu are contacte eligibile (safe_to_send) pentru împărțirea în batch-uri.',
+        );
+      }
+      for (let offset = 0; offset < matchingRows.length && buckets.length < maxBatches; offset += size) {
+        buckets.push(
+          matchingRows.slice(offset, offset + size).map((row) => ({
+            id: Number(row.id),
+            email: String(row.email),
+          })),
+        );
+      }
+    } else {
+      const parts = Number(dto.parts || 2);
+      if (parts < 2 || parts > 60) {
+        throw new BadRequestException('Numărul de părți trebuie să fie între 2 și 60.');
+      }
+      if (matchingRows.length < parts) {
+        throw new BadRequestException(
+          `Segment has only ${matchingRows.length} contacts and cannot be split into ${parts} parts.`,
+        );
+      }
+      for (let i = 0; i < parts; i++) buckets.push([]);
+      matchingRows.forEach((row, idx) => {
+        buckets[idx % parts].push({ id: Number(row.id), email: String(row.email) });
+      });
     }
 
-    const prefix = (dto.namePrefix?.trim() || parent.name).slice(0, 140);
-    const buckets: Array<Array<{ id: number; email: string }>> = Array.from(
-      { length: dto.parts },
-      () => [],
-    );
-    matchingRows.forEach((row, idx) => {
-      buckets[idx % dto.parts].push({ id: Number(row.id), email: String(row.email) });
-    });
-
     const createdSegments: MarketingSegment[] = [];
-    for (let i = 0; i < dto.parts; i++) {
-      const partName = `${prefix} — Partea ${i + 1}/${dto.parts}`;
-      const sourceLabel = `split:${parent.name}`;
+    for (let i = 0; i < buckets.length; i++) {
+      const badgeNum = String(i + 1).padStart(2, '0');
+      const partName = isBatchMode
+        ? `${prefix} — Batch #${badgeNum} (${buckets[i].length})`
+        : `${prefix} — Partea ${i + 1}/${buckets.length}`;
+      const sourceLabel = isBatchMode
+        ? `batch:${parent.id}:${i + 1}`
+        : `split:${parent.name}`;
       const child = await this.segmentRepository.save(
         this.segmentRepository.create({
           name: partName,
-          description: `Împărțit din segmentul "${parent.name}" (${i + 1}/${dto.parts})`,
+          description: isBatchMode
+            ? `Batch #${badgeNum} (${buckets[i].length} clienți ordonați după recență) din "${parent.name}"`
+            : `Împărțit din segmentul "${parent.name}" (${i + 1}/${buckets.length})`,
           domainId: parent.domainId,
           shopDomain: parent.shopDomain,
           matchMode: 'all',
@@ -306,6 +338,108 @@ export class MarketingSegmentsService {
     }
 
     return createdSegments;
+  }
+
+  async getTraceability(domainId?: number) {
+    const segments = await this.findAll(domainId);
+    if (!segments.length) return [];
+
+    const segIds = segments.map((s) => Number(s.id));
+    const placeholders = segIds.map(() => '?').join(', ');
+
+    const [memberStatsRows, campaignRows] = await Promise.all([
+      this.dataSource.query(
+        `
+          SELECT
+            msm.segmentId AS segmentId,
+            COUNT(*) AS lockedMembersTotal,
+            COALESCE(SUM(CASE WHEN e.sendEligibility = 'safe_to_send' THEN 1 ELSE 0 END), 0) AS activeSafeMembers,
+            COALESCE(SUM(CASE WHEN e.sendEligibility IN ('do_not_send', 'review') THEN 1 ELSE 0 END), 0) AS cleanedPostSendMembers,
+            COALESCE(SUM(CASE WHEN EXISTS (
+              SELECT 1 FROM marketing_events me
+              WHERE me.emailId = msm.emailId AND me.eventType IN ('open', 'click')
+            ) THEN 1 ELSE 0 END), 0) AS confirmedActiveMembers
+          FROM marketing_segment_members msm
+          LEFT JOIN emails e ON e.id = msm.emailId
+          WHERE msm.segmentId IN (${placeholders})
+          GROUP BY msm.segmentId
+        `,
+        segIds,
+      ),
+      this.dataSource.query(
+        `
+          SELECT
+            id, name, status, audienceFilter, startedAt, snapshotAt, updatedAt
+          FROM marketing_campaigns
+          WHERE audienceFilter IS NOT NULL
+          ORDER BY COALESCE(startedAt, snapshotAt, updatedAt) DESC, id DESC
+          LIMIT 300
+        `,
+      ),
+    ]);
+
+    const memberStatsBySeg = new Map<number, any>(
+      memberStatsRows.map((r: any) => [Number(r.segmentId), r]),
+    );
+
+    const usageBySeg = new Map<
+      number,
+      {
+        campaignsCount: number;
+        lastCampaignId: number | null;
+        lastCampaignName: string | null;
+        lastCampaignStatus: string | null;
+        lastUsedAt: string | null;
+      }
+    >();
+
+    for (const c of campaignRows) {
+      let parsedFilter: any = c.audienceFilter;
+      if (typeof parsedFilter === 'string') {
+        try {
+          parsedFilter = JSON.parse(parsedFilter);
+        } catch {
+          parsedFilter = null;
+        }
+      }
+      const inc: number[] = Array.isArray(parsedFilter?.includeSegmentIds)
+        ? parsedFilter.includeSegmentIds.map(Number)
+        : [];
+      for (const sid of inc) {
+        const cur = usageBySeg.get(sid);
+        const usedAt = c.startedAt || c.snapshotAt || c.updatedAt || null;
+        if (!cur) {
+          usageBySeg.set(sid, {
+            campaignsCount: 1,
+            lastCampaignId: Number(c.id),
+            lastCampaignName: String(c.name),
+            lastCampaignStatus: String(c.status),
+            lastUsedAt: usedAt ? new Date(usedAt).toISOString() : null,
+          });
+        } else {
+          cur.campaignsCount += 1;
+        }
+      }
+    }
+
+    return segments.map((seg) => {
+      const m = memberStatsBySeg.get(Number(seg.id));
+      const u = usageBySeg.get(Number(seg.id));
+      return {
+        segmentId: Number(seg.id),
+        isBatch:
+          Boolean(seg.sourceLabel?.startsWith('batch:')) || seg.sourceType === 'split',
+        campaignsCount: u?.campaignsCount || 0,
+        lastCampaignId: u?.lastCampaignId || null,
+        lastCampaignName: u?.lastCampaignName || null,
+        lastCampaignStatus: u?.lastCampaignStatus || null,
+        lastUsedAt: u?.lastUsedAt || null,
+        lockedMembersTotal: Number(m?.lockedMembersTotal || (seg.isLocked ? seg.cachedCount : 0)),
+        activeSafeMembers: Number(m?.activeSafeMembers || 0),
+        cleanedPostSendMembers: Number(m?.cleanedPostSendMembers || 0),
+        confirmedActiveMembers: Number(m?.confirmedActiveMembers || 0),
+      };
+    });
   }
 
   async remove(id: number): Promise<{ deleted: true; id: number }> {
@@ -475,6 +609,7 @@ export class MarketingSegmentsService {
 
   private async loadMatchingMembers(
     segment: MarketingSegment,
+    onlySafeToSend = false,
   ): Promise<Array<{ id: number; email: string }>> {
     const aliases: AudienceCrmAliases = {
       emailAlias: 'e',
@@ -495,15 +630,26 @@ export class MarketingSegmentsService {
     }
     joins.push("LEFT JOIN marketing_consent_states global_consent ON global_consent.emailId = e.id AND global_consent.shopDomain = 'global'");
 
+    const extraParams: unknown[] = [];
+    let safeWhere = '';
+    if (onlySafeToSend) {
+      safeWhere += " AND e.sendEligibility = 'safe_to_send' AND COALESCE(global_consent.state, 'unknown') NOT IN ('unsubscribed', 'objected')";
+      if (segment.shopDomain) {
+        joins.push('LEFT JOIN marketing_consent_states seg_shop_consent ON seg_shop_consent.emailId = e.id AND seg_shop_consent.shopDomain = ?');
+        joinParams.push(segment.shopDomain.trim().toLowerCase());
+        safeWhere += " AND COALESCE(seg_shop_consent.state, 'unknown') NOT IN ('unsubscribed', 'objected')";
+      }
+    }
+
     return this.dataSource.query(
       `
         SELECT e.id, e.email
         FROM emails e
         ${joins.join('\n')}
-        WHERE ${pred.sql}
+        WHERE (${pred.sql})${safeWhere}
         ORDER BY COALESCE(${segment.domainId && !segment.isLocked && segment.sourceType === 'rules' ? 'store_cd.last_order_date' : 'cust.last_order_date'}, '1970-01-01') DESC, e.id DESC
       `,
-      [...joinParams, ...pred.params],
+      [...joinParams, ...pred.params, ...extraParams],
     );
   }
 

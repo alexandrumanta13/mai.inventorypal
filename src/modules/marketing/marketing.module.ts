@@ -31,6 +31,7 @@ import { MarketingSegmentsService } from './services/marketing-segments.service'
 import { MarketingTrackingService } from './services/marketing-tracking.service';
 import { Email } from '@modules/emails/entities/email.entity';
 import { Domain } from '@modules/domains/entities/domain.entity';
+import { EmailVerificationModule } from '@modules/email-verification/email-verification.module';
 import { MarketingEventsController } from './controllers/marketing-events.controller';
 import { MarketingUnsubscribeController } from './controllers/marketing-unsubscribe.controller';
 import { MarketingEvent } from './entities/marketing-event.entity';
@@ -54,7 +55,9 @@ import { MarketingConsentWebhookReceipt } from './entities/marketing-consent-web
 import { MarketingShopConsentService } from './services/marketing-shop-consent.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([
+  imports: [
+    EmailVerificationModule,
+    TypeOrmModule.forFeature([
     Domain,
     Email,
     MarketingAsset,

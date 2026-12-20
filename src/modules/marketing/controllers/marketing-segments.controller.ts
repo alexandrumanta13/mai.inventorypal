@@ -27,6 +27,11 @@ export class MarketingSegmentsController {
     return this.segmentsService.findAll(domainId ? Number(domainId) : undefined);
   }
 
+  @Get('traceability')
+  traceability(@Query('domainId') domainId?: string) {
+    return this.segmentsService.getTraceability(domainId ? Number(domainId) : undefined);
+  }
+
   @Post('preview')
   preview(@Body() dto: PreviewMarketingSegmentDto) {
     return this.segmentsService.previewRules(dto);
