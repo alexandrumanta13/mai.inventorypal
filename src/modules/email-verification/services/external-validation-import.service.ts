@@ -1,7 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { parse } from 'csv-parse/sync';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { Email } from '@modules/emails/entities/email.entity';
 import {
   EmailValidationBatchStatus,
@@ -87,6 +87,8 @@ const TEMPORARY_EXTERNAL_SUB_STATUSES = new Set([
 
 @Injectable()
 export class ExternalValidationImportService {
+  private readonly logger = new Logger(ExternalValidationImportService.name);
+
   constructor(
     @InjectRepository(Email)
     private readonly emailRepository: Repository<Email>,
@@ -138,7 +140,23 @@ export class ExternalValidationImportService {
         });
 
     for (const row of rows) {
-      await this.processRow(row, provider, result, dryRun, batch?.id || null);
+      try {
+        await this.processRow(row, provider, result, dryRun, batch?.id || null);
+      } catch (err: any) {
+        this.logger.error(
+          `Failed saving external validation row ${row.email} (id=${row.emailId ?? 'none'}): ${err?.message || err}`,
+        );
+        result.rows.push({
+          email: row.email,
+          emailId: row.emailId,
+          providerStatus: row.providerStatus,
+          providerSubStatus: row.providerSubStatus,
+          mappedStatus: EmailValidationMappedStatus.UNKNOWN,
+          action: 'row_save_error',
+          sendEligibility: SendEligibility.REVIEW,
+          reasonCode: 'external_validation_row_save_error',
+        });
+      }
     }
 
     if (batch && !dryRun) {
@@ -222,9 +240,18 @@ export class ExternalValidationImportService {
     result.byMappedStatus[mappedStatus] = (result.byMappedStatus[mappedStatus] || 0) + 1;
     result.processed++;
 
-    const emailRecord = row.emailId
+    let emailRecord = row.emailId
       ? await this.emailRepository.findOne({ where: { id: row.emailId } })
       : await this.emailRepository.findOne({ where: { email: row.email } });
+
+    if (!emailRecord && !row.emailId) {
+      emailRecord = await this.emailRepository.findOne({
+        where: [
+          { typoResolvedEmail: row.email },
+          { typoSuggestion: row.email },
+        ],
+      });
+    }
 
     if (!emailRecord) {
       result.missing++;
@@ -250,12 +277,27 @@ export class ExternalValidationImportService {
     );
 
     if (!dryRun) {
+      const storedEmailNormalized = String(emailRecord.email || '').trim().toLowerCase();
+      const isCorrectedTypoAddress = Boolean(row.email && row.email !== storedEmailNormalized);
+      let targetEmailId = emailRecord.id;
+
+      // If ZeroBounce validated a corrected typo address (e.g. @gmall.vom -> @gmail.com), promote the clean address safely
+      let existingCanonical: Email | null = null;
+      if (isCorrectedTypoAddress && mappedStatus === EmailValidationMappedStatus.VALID) {
+        const found = await this.emailRepository.findOne({ where: { email: row.email } });
+        if (found && Number(found.id) !== Number(emailRecord.id)) {
+          existingCanonical = found;
+          targetEmailId = found.id;
+        }
+      }
+
       const eventPayload = {
         batchId,
-        emailId: emailRecord.id,
+        emailId: targetEmailId,
         provider,
-        inputEmail: row.email,
+        inputEmail: emailRecord.email || row.email,
         normalizedEmail: row.email,
+        correctedEmail: isCorrectedTypoAddress ? row.email : null,
         providerStatus: row.providerStatus,
         providerSubStatus: row.providerSubStatus,
         mappedStatus,
@@ -271,7 +313,7 @@ export class ExternalValidationImportService {
               batchId,
               emailId: emailRecord.id,
               provider,
-              providerStatus: 'submission_reserved',
+              providerStatus: In(['submission_reserved', 'response_not_persisted']),
             },
           })
         : null;
@@ -282,22 +324,77 @@ export class ExternalValidationImportService {
         await this.eventRepository.save(this.eventRepository.create(eventPayload));
       }
 
-      await this.emailRepository.update(emailRecord.id, {
-        verificationStatus: decision.verificationStatus,
-        qualityScore: decision.qualityScore,
-        hasValidSyntax: decision.hasValidSyntax,
-        hasValidDns: decision.hasValidDns,
-        hasValidSmtp: decision.hasValidSmtp,
-        isDisposable: decision.isDisposable,
-        hasTypo: decision.hasTypo,
-        typoResolutionNote: decision.typoResolutionNote,
-        sendEligibility: decision.sendEligibility,
-        doNotSendReason: decision.reasonCode,
-        lastValidationSource: provider,
-        lastValidationAt: new Date(),
-        lastVerifiedAt: new Date(),
-        smtpErrorMessage: decision.smtpErrorMessage,
-      });
+      const now = new Date();
+      if (existingCanonical) {
+        // Canonical clean email already exists on another row: update canonical row & retire the broken typo row
+        const canonicalDecision = this.buildDecision(
+          existingCanonical,
+          mappedStatus,
+          row.email,
+          row.providerSubStatus,
+        );
+        await this.emailRepository.update(existingCanonical.id, {
+          customerId: existingCanonical.customerId || emailRecord.customerId,
+          firstName: existingCanonical.firstName || emailRecord.firstName,
+          lastName: existingCanonical.lastName || emailRecord.lastName,
+          phone: existingCanonical.phone || emailRecord.phone,
+          city: existingCanonical.city || emailRecord.city,
+          verificationStatus: canonicalDecision.verificationStatus,
+          qualityScore: canonicalDecision.qualityScore,
+          hasValidSyntax: canonicalDecision.hasValidSyntax,
+          hasValidDns: canonicalDecision.hasValidDns,
+          hasValidSmtp: canonicalDecision.hasValidSmtp,
+          isDisposable: canonicalDecision.isDisposable,
+          hasTypo: false,
+          sendEligibility: canonicalDecision.sendEligibility,
+          doNotSendReason: canonicalDecision.reasonCode,
+          lastValidationSource: provider,
+          lastValidationAt: now,
+          lastVerifiedAt: now,
+          smtpErrorMessage: canonicalDecision.smtpErrorMessage,
+        });
+        await this.emailRepository.update(emailRecord.id, {
+          customerId: null,
+          hasTypo: true,
+          typoResolutionStatus: 'accepted',
+          typoResolvedEmail: row.email,
+          typoResolutionNote: `Merged into externally validated canonical row #${existingCanonical.id} (${row.email})`,
+          verificationStatus: VerificationStatus.INVALID,
+          qualityScore: 0,
+          sendEligibility: SendEligibility.DO_NOT_SEND,
+          doNotSendReason: 'typo_superseded_by_resolved_email',
+          lastValidationSource: provider,
+          lastValidationAt: now,
+          lastVerifiedAt: now,
+        });
+      } else {
+        const shouldPromoteCorrectedEmail =
+          isCorrectedTypoAddress && decision.sendEligibility === SendEligibility.SAFE_TO_SEND;
+        await this.emailRepository.update(emailRecord.id, {
+          ...(shouldPromoteCorrectedEmail
+            ? {
+                email: row.email,
+                emailDomain: extractEmailDomain(row.email) || row.email.split('@')[1] || null,
+                typoResolvedEmail: row.email,
+                typoResolutionStatus: 'accepted' as const,
+              }
+            : {}),
+          verificationStatus: decision.verificationStatus,
+          qualityScore: decision.qualityScore,
+          hasValidSyntax: decision.hasValidSyntax,
+          hasValidDns: decision.hasValidDns,
+          hasValidSmtp: decision.hasValidSmtp,
+          isDisposable: decision.isDisposable,
+          hasTypo: decision.hasTypo,
+          typoResolutionNote: decision.typoResolutionNote,
+          sendEligibility: decision.sendEligibility,
+          doNotSendReason: decision.reasonCode,
+          lastValidationSource: provider,
+          lastValidationAt: now,
+          lastVerifiedAt: now,
+          smtpErrorMessage: decision.smtpErrorMessage,
+        });
+      }
       result.updated++;
     }
 
@@ -494,10 +591,27 @@ export class ExternalValidationImportService {
     }
 
     const providerStatus = String(
-      this.firstValue(normalizedKeys, ['status', 'result', 'validationstatus', 'verificationstatus', 'deliverability']) || 'unknown',
+      this.firstValue(normalizedKeys, [
+        'status',
+        'zbstatus',
+        'zerobouncestatus',
+        'result',
+        'validationstatus',
+        'verificationstatus',
+        'deliverability',
+      ]) || 'unknown',
     ).trim();
-    const providerSubStatus = this.firstValue(normalizedKeys, ['substatus', 'sub_status', 'subresult', 'reason']);
-    const emailId = Number(this.firstValue(normalizedKeys, ['emailid', 'email_id']) || 0) || null;
+    const providerSubStatus = this.firstValue(normalizedKeys, [
+      'substatus',
+      'sub_status',
+      'zbsubstatus',
+      'zerobouncesubstatus',
+      'subresult',
+      'reason',
+    ]);
+    const emailId = Number(
+      this.firstValue(normalizedKeys, ['emailid', 'email_id', 'customemailid']) || 0,
+    ) || null;
 
     return {
       email,

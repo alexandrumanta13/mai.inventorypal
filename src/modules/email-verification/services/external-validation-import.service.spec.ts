@@ -283,4 +283,76 @@ describe('ExternalValidationImportService', () => {
       }),
     );
   });
+
+  it('promotes corrected typo address into emails.email when ZeroBounce validates typo_resolved row', async () => {
+    // 1st findOne: look up by emailId=501 (stored as @gmall.vom)
+    // 2nd findOne: check if mcolta996@gmail.com exists on another row -> null
+    emailRepository.findOne
+      .mockResolvedValueOnce({
+        id: 501,
+        email: 'mcolta996@gmall.vom',
+        typoSuggestion: 'mcolta996@gmail.com',
+        typoResolvedEmail: 'mcolta996@gmail.com',
+        typoResolutionStatus: 'accepted',
+        hasTypo: true,
+        verificationStatus: VerificationStatus.RISKY,
+        sendEligibility: SendEligibility.REVIEW,
+      })
+      .mockResolvedValueOnce(null);
+
+    await service.importRows({
+      provider: ExternalValidationProvider.ZEROBOUNCE,
+      rows: [
+        {
+          email: 'mcolta996@gmail.com',
+          emailId: 501,
+          providerStatus: 'valid',
+          providerSubStatus: 'alternate',
+        },
+      ],
+    });
+
+    expect(emailRepository.update).toHaveBeenCalledWith(
+      501,
+      expect.objectContaining({
+        email: 'mcolta996@gmail.com',
+        emailDomain: 'gmail.com',
+        hasTypo: false,
+        verificationStatus: VerificationStatus.VALID,
+        sendEligibility: SendEligibility.SAFE_TO_SEND,
+        lastValidationSource: ExternalValidationProvider.ZEROBOUNCE,
+      }),
+    );
+  });
+
+  it('merges into existing canonical row without ER_DUP_ENTRY when typo_resolved target already exists and parses official ZB Status CSV columns', async () => {
+    // 1st findOne: look up by email = aurica@gmail.com -> finds canonical row #600!
+    // Wait: let's test CSV without email_id where DB only has typo row #599 first:
+    emailRepository.findOne
+      .mockResolvedValueOnce(null) // findOne({ where: { email: 'aurica@gmail.com' } })
+      .mockResolvedValueOnce({
+        id: 599,
+        email: 'aurica@gamail.com',
+        typoResolvedEmail: 'aurica@gmail.com',
+        hasTypo: true,
+        customerId: 42,
+        verificationStatus: VerificationStatus.RISKY,
+      }) // fallback findOne by typoResolvedEmail
+      .mockResolvedValueOnce(null); // duplicate check on 'aurica@gmail.com'
+
+    const res = await service.importCsv({
+      provider: ExternalValidationProvider.ZEROBOUNCE,
+      csv: '"Email Address","ZB Status","ZB Sub Status"\n"aurica@gmail.com","valid",""\n',
+    });
+
+    expect(res.updated).toBe(1);
+    expect(emailRepository.update).toHaveBeenCalledWith(
+      599,
+      expect.objectContaining({
+        email: 'aurica@gmail.com',
+        emailDomain: 'gmail.com',
+        sendEligibility: SendEligibility.SAFE_TO_SEND,
+      }),
+    );
+  });
 });

@@ -403,6 +403,38 @@ describe('ZeroBounceValidationService', () => {
     expect(exported.csv).toContain('email,email_id,original_email,domain,source');
     expect(exported.csv).toContain('buyer@gmail.com,101,buyer@gmail.com,gmail.com,supplikit_orders');
   });
+
+  it('preserves paid email_batch results even when ZeroBounce returns partial per-address errors', async () => {
+    const partialPayload = {
+      email_batch: [
+        { address: 'good@gmail.com', status: 'valid', sub_status: '' },
+      ],
+      errors: [
+        { email_address: 'bad..syntax@gmail.com', error: 'Invalid email address' },
+      ],
+    };
+    const response = new Response(JSON.stringify(partialPayload), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+
+    const parsed = await (service as any).readZeroBounceResponse('validatebatch', response);
+    expect(parsed.email_batch).toHaveLength(1);
+
+    const normalized = (service as any).normalizeBatchResponse(parsed, [
+      { id: 10, email: 'good@gmail.com', originalEmail: 'good@gmail.com' },
+      { id: 11, email: 'bad..syntax@gmail.com', originalEmail: 'bad..syntax@gmail.com' },
+    ]);
+    expect(normalized).toEqual([
+      expect.objectContaining({ email: 'good@gmail.com', emailId: 10, providerStatus: 'valid' }),
+      expect.objectContaining({
+        email: 'bad..syntax@gmail.com',
+        emailId: 11,
+        providerStatus: 'invalid',
+        providerSubStatus: 'invalid_syntax',
+      }),
+    ]);
+  });
 });
 
 function createQueryBuilderMock(options: { count: number; rows: any[] }) {

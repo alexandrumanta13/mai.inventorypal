@@ -651,7 +651,18 @@ export class GmailService {
   }
 
   private shouldPreserveExistingProtection(email?: Email | null): boolean {
-    return this.isQualityGateTestEmail(email) || this.isSuppressedEmail(email) || !!email?.hasTypo;
+    const hasAuthoritativeNonSafeExternal =
+      !!email
+      && [ExternalValidationProvider.ZEROBOUNCE, ExternalValidationProvider.NEVERBOUNCE].includes(
+        email.lastValidationSource,
+      )
+      && email.sendEligibility !== 'safe_to_send';
+    return (
+      this.isQualityGateTestEmail(email)
+      || this.isSuppressedEmail(email)
+      || !!email?.hasTypo
+      || hasAuthoritativeNonSafeExternal
+    );
   }
 
   private normalizeOptionalString(value: string | undefined, maxLength: number): string | undefined {

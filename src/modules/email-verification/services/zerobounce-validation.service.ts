@@ -272,10 +272,13 @@ export class ZeroBounceValidationService {
       creditsBefore: preview.credits,
       totalAvailable: preview.total,
     });
+    const uniqueAddresses = Array.from(
+      new Set(submittedRows.map((row) => row.email.toLowerCase()).filter(Boolean)),
+    );
     const payload = {
       api_key: apiKey,
-      email_batch: submittedRows.map((row) => ({
-        email_address: row.email,
+      email_batch: uniqueAddresses.map((emailAddress) => ({
+        email_address: emailAddress,
       })),
     };
 
@@ -548,6 +551,7 @@ export class ZeroBounceValidationService {
           FROM email_validation_events zeroBounceEvent
           WHERE zeroBounceEvent.emailId = email.id
             AND zeroBounceEvent.provider = :zerobounce
+            AND (zeroBounceEvent.providerStatus IS NULL OR zeroBounceEvent.providerStatus <> 'response_not_persisted')
         )`,
       )
       .orderBy('email.updatedAt', 'DESC')
@@ -577,30 +581,78 @@ export class ZeroBounceValidationService {
 
     return query
       .andWhere('email.sendEligibility = :review', { review: SendEligibility.REVIEW })
-      .andWhere('email.doNotSendReason LIKE :externalReason', {
-        externalReason: 'external_validation_%',
-      });
+      .andWhere(
+        `(
+          email.doNotSendReason IS NULL
+          OR email.doNotSendReason NOT IN ('typo_pending', 'typo_accepted_external_validation_required')
+        )`,
+      );
   }
 
   private normalizeBatchResponse(
     response: any,
     requestedRows: ZeroBouncePreviewResult['rows'],
   ): ExternalValidationInputRow[] {
-    const byEmail = new Map(requestedRows.map((row) => [row.email.toLowerCase(), row]));
+    const rowsByEmail = new Map<string, ZeroBouncePreviewResult['rows']>();
+    for (const row of requestedRows) {
+      const key = row.email.toLowerCase();
+      const list = rowsByEmail.get(key) || [];
+      list.push(row);
+      rowsByEmail.set(key, list);
+    }
+
+    const out: ExternalValidationInputRow[] = [];
     const batchRows = Array.isArray(response?.email_batch) ? response.email_batch : [];
-
-    return batchRows.map((row: any) => {
+    for (const row of batchRows) {
       const email = String(row?.address || row?.email_address || row?.email || '').trim().toLowerCase();
-      const requested = byEmail.get(email);
+      if (!email) continue;
+      const matches = rowsByEmail.get(email);
+      if (matches?.length) {
+        for (const req of matches) {
+          out.push({
+            email,
+            emailId: req.id,
+            providerStatus: String(row?.status || 'unknown'),
+            providerSubStatus: row?.sub_status ? String(row.sub_status) : null,
+            raw: row,
+          });
+        }
+      } else {
+        out.push({
+          email,
+          emailId: null,
+          providerStatus: String(row?.status || 'unknown'),
+          providerSubStatus: row?.sub_status ? String(row.sub_status) : null,
+          raw: row,
+        });
+      }
+    }
 
-      return {
-        email,
-        emailId: requested?.id || null,
-        providerStatus: String(row?.status || 'unknown'),
-        providerSubStatus: row?.sub_status ? String(row.sub_status) : null,
-        raw: row,
-      };
-    }).filter((row: ExternalValidationInputRow) => !!row.email);
+    // Also persist per-address syntax/format errors returned in response.errors so partial errors never drop paid batch results
+    const errorRows = Array.isArray(response?.errors) ? response.errors : [];
+    const seenIds = new Set(out.map((r) => r.emailId).filter(Boolean));
+    for (const errItem of errorRows) {
+      const email = String(errItem?.email_address || errItem?.address || errItem?.email || '')
+        .trim()
+        .toLowerCase();
+      if (!email || email === 'all') continue;
+      const errMsg = String(errItem?.error || 'provider_error');
+      const isSyntaxInvalid = /invalid|syntax|format/i.test(errMsg);
+      const matches = rowsByEmail.get(email) || [];
+      for (const req of matches) {
+        if (seenIds.has(req.id)) continue;
+        seenIds.add(req.id);
+        out.push({
+          email,
+          emailId: req.id,
+          providerStatus: isSyntaxInvalid ? 'invalid' : 'unknown',
+          providerSubStatus: isSyntaxInvalid ? 'invalid_syntax' : 'provider_batch_error',
+          raw: errItem,
+        });
+      }
+    }
+
+    return out;
   }
 
   private async createSubmittedBatch(options: {
@@ -929,21 +981,32 @@ export class ZeroBounceValidationService {
   private async callZeroBounce(endpoint: string, params: Record<string, string>): Promise<any> {
     const url = new URL(`${this.getBaseUrl()}/${endpoint}`);
     Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
-    const response = await fetch(url.toString());
-
-    return this.readZeroBounceResponse(endpoint, response);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 45_000);
+    try {
+      const response = await fetch(url.toString(), { signal: controller.signal });
+      return await this.readZeroBounceResponse(endpoint, response);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async postZeroBounce(endpoint: string, payload: Record<string, any>): Promise<any> {
-    const response = await fetch(`${this.getBaseUrl()}/${endpoint}`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-    });
-
-    return this.readZeroBounceResponse(endpoint, response);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 45_000);
+    try {
+      const response = await fetch(`${this.getBaseUrl()}/${endpoint}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      return await this.readZeroBounceResponse(endpoint, response);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async readZeroBounceResponse(endpoint: string, response: Response): Promise<any> {
@@ -967,9 +1030,16 @@ export class ZeroBounceValidationService {
       : payload?.errors
         ? [payload.errors]
         : [];
+    const hasBatchResults =
+      Array.isArray(payload?.email_batch) && payload.email_batch.length > 0;
 
-    if (payload?.error || errors.length > 0) {
-      throw new BadRequestException(payload.error || errors);
+    // Only throw when the whole request failed with 0 batch results; never discard paid email_batch items because 1 row had an error
+    if (payload?.error || (errors.length > 0 && !hasBatchResults)) {
+      const msg =
+        typeof payload?.error === 'string'
+          ? payload.error
+          : JSON.stringify(payload?.error || errors);
+      throw new BadRequestException(msg);
     }
 
     return payload;

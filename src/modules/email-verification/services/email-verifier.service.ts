@@ -916,6 +916,34 @@ export class EmailVerifierService {
         return;
       }
 
+      const isAuthoritativeExternal = [
+        ExternalValidationProvider.ZEROBOUNCE,
+        ExternalValidationProvider.NEVERBOUNCE,
+      ].includes(emailRecord.lastValidationSource);
+      const isProtectedTerminalBlock =
+        emailRecord.sendEligibility === 'do_not_send'
+        && Boolean(emailRecord.doNotSendReason)
+        && emailRecord.doNotSendReason !== 'invalid';
+
+      if (isAuthoritativeExternal || isProtectedTerminalBlock) {
+        await this.verificationHistoryRepository.save({
+          email: emailRecord,
+          finalStatus: emailRecord.verificationStatus,
+          qualityScore: Number(emailRecord.qualityScore || 0),
+          syntaxValid: result.hasValidSyntax,
+          dnsValid: result.hasValidDns,
+          smtpValid: result.hasValidSmtp,
+          isDisposable: result.isDisposable,
+          isRoleBased: result.isRoleBased,
+          verificationDetails: {
+            ...result.details,
+            preservedExternalVerdict: emailRecord.lastValidationSource || emailRecord.doNotSendReason,
+          },
+          durationMs: result.durationMs,
+        });
+        return;
+      }
+
       const shouldKeepAcceptedTypoGate =
         emailRecord.hasTypo === true &&
         emailRecord.typoResolutionStatus === 'accepted' &&
