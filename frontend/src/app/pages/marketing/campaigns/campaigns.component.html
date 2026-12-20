@@ -1,360 +1,268 @@
 <section class="ui-page">
   @if (!selected) {
     <header class="ui-hero">
-      <div>
-        <h1 class="ui-title">Campanii &amp; Segmente pe Batch-uri</h1>
-        <p class="ui-subtitle">
-          Împarte baza în batch-uri urmăribile, verifică șablonul și stocul din SuppliKit, apoi testează sau programează trimiterea în siguranță.
-        </p>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="ui-button" type="button" (click)="homeTab = 'segments'; openNewSegmentModal()">
-          + Segment / Import ZeroBounce
+      <h1 class="ui-title">Campanii</h1>
+      @if (homeTab === 'segments') {
+        <button class="ui-button ui-button--primary" type="button" (click)="openSegment()">Segment nou</button>
+      } @else {
+        <button class="ui-button ui-button--primary" type="button" [disabled]="!templates.length" (click)="openCreate()">
+          Campanie nouă
         </button>
-        <button
-          class="ui-button ui-button--primary"
-          type="button"
-          (click)="openCreate()"
-          [disabled]="!templates.length"
-        >
-          + Campanie nouă
-        </button>
-      </div>
+      }
     </header>
   } @else {
-    <header>
+    <header class="heading">
       <a class="back" routerLink="/marketing/campaigns">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"></path></svg>
-        Înapoi la toate campaniile
+        Toate campaniile
       </a>
-      <div class="heading">
-        <div class="heading__left">
-          <h1 class="ui-title">{{ selected.name }}</h1>
-          <span class="ui-badge" [ngClass]="selected.status === 'ready' || selected.status === 'completed' ? 'ui-badge--success' : 'ui-badge--muted'">
-            {{ statusLabel(selected.status) }}
-          </span>
-          <span class="ui-badge ui-badge--muted">
-            {{ storeName(filter.domainId || selected.domainId, selected.shopDomain) }}
-          </span>
-        </div>
-        @if (!locked) {
-          <button class="ui-button" type="button" (click)="saveDraftSettings()" [disabled]="savingDraft">
-            {{ savingDraft ? 'Se salvează...' : 'Salvează ciorna' }}
-          </button>
-        }
-      </div>
+      <h1 class="ui-title">{{ selected.name }}</h1>
+      <span class="ui-badge" [ngClass]="statusTone(selected.status)">{{ statusLabel(selected.status) }}</span>
+      @if (!locked) {
+        <span class="saved" role="status">
+          @if (draftError) {
+            <span class="is-bad">Nesalvat</span>
+          } @else {
+            {{ draftPending ? 'Se salvează' : needsSegment ? '' : 'Salvat' }}
+          }
+        </span>
+      }
     </header>
   }
 
   @if (errorMessage) {
     <div class="ui-notice ui-notice--error" role="alert">{{ errorMessage }}</div>
   }
+  @if (draftError) {
+    <div class="ui-notice ui-notice--error retry" role="alert">
+      {{ draftError }}
+      <button class="ui-button ui-button--sm" type="button" (click)="saveDraft()">Salvează din nou</button>
+    </div>
+  }
   @if (successMessage) {
     <div class="ui-notice" role="status">{{ successMessage }}</div>
   }
 
-  <!-- ==================== HOME VIEW: CAMPAIGNS + BATCH SEGMENTS ==================== -->
   @if (!selected) {
-    <!-- 3-step visual onboarding guide so any new user understands immediately -->
-    <div class="how-bar" aria-label="Ghid rapid de lansare campanie">
-      <div>
-        <span class="how-num">1</span>
-        <div>
-          <b>Pregătește un Batch (ex: 500 clienți)</b>
-          <span>În tab-ul „Segmente &amp; Batch-uri” poți împărți cu 1 click orice segment în tranșe fixe, fără suprapunere.</span>
-        </div>
-      </div>
-      <div>
-        <span class="how-num">2</span>
-        <div>
-          <b>Alege șablonul creat în Studio</b>
-          <span>Apasă „+ Campanie nouă”, selectează magazinul, șablonul publicat și batch-ul dorit.</span>
-        </div>
-      </div>
-      <div>
-        <span class="how-num">3</span>
-        <div>
-          <b>Verifică stocul, lansează &amp; curăță automat</b>
-          <span>Stock Guard verifică produsele live, iar după livrare adresele cu bounce/spam se curăță singure.</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- 4-Store Warm-Up & Reputation Strip -->
-    @if (warmupStates.length) {
-      <div class="warmup-strip" aria-label="Stare Warm-Up pe cele 4 magazine">
-        @for (w of warmupStates; track w.domainId) {
-          <div class="warmup-card">
-            <div class="warmup-card__top">
-              <strong>{{ storeName(w.domainId, w.shopDomain) }}</strong>
-              <span class="ui-badge" [ngClass]="w.circuitBreakerTrippedAt ? 'ui-badge--danger' : 'ui-badge--success'">
-                {{ w.circuitBreakerTrippedAt ? 'Pauză protecție' : 'Etapa ' + w.warmupStage + ' OK' }}
-              </span>
-            </div>
-            <div>
-              Cotă azi: <b>{{ w.sentToday | number }} / {{ w.dailyCap | number }}</b> emailuri
-            </div>
-            <div class="warmup-card__meta">
-              Protecție {{ 100 - w.maxUnengagedSharePercent }}% clienți activi / max {{ w.maxUnengagedSharePercent }}% noi (ZeroBounce)
-            </div>
-          </div>
+    <!-- ============ Lists ============ -->
+    <div class="bar">
+      <nav class="ui-tabs" aria-label="Campanii și segmente">
+        <button type="button" [class.is-active]="homeTab === 'campaigns'" [attr.aria-current]="homeTab === 'campaigns' ? 'page' : null" [routerLink]="[]" [queryParams]="{}">
+          Campanii <strong>{{ campaigns.length }}</strong>
+        </button>
+        <button type="button" [class.is-active]="homeTab === 'segments'" [attr.aria-current]="homeTab === 'segments' ? 'page' : null" [routerLink]="[]" [queryParams]="{ tab: 'segments' }">
+          Segmente <strong>{{ segmentGroups.length }}</strong>
+        </button>
+      </nav>
+      <select class="ui-select" aria-label="Magazin" [(ngModel)]="storeFilter">
+        <option [ngValue]="0">Toate magazinele</option>
+        @for (kit of brandKits; track kit.domainId) {
+          <option [ngValue]="+kit.domainId">{{ kit.shopName }}</option>
         }
-      </div>
-    }
-
-    <div class="home-tabs">
-      <div class="pill-group" role="tablist">
-        <button
-          type="button"
-          class="pill-btn"
-          [class.is-active]="homeTab === 'campaigns'"
-          (click)="homeTab = 'campaigns'"
-        >
-          Campaniile tale ({{ campaigns.length }})
-        </button>
-        <button
-          type="button"
-          class="pill-btn"
-          [class.is-active]="homeTab === 'segments'"
-          (click)="homeTab = 'segments'"
-        >
-          Segmente &amp; Batch-uri cu Trasabilitate ({{ segments.length }})
-        </button>
-      </div>
-
-      @if (homeTab === 'segments') {
-        <div class="pill-group" role="group" aria-label="Filtru magazin">
-          <button
-            type="button"
-            class="pill-btn"
-            [class.is-active]="segmentStoreFilter === 0"
-            (click)="segmentStoreFilter = 0"
-          >
-            Toate magazinele
-          </button>
-          @for (kit of brandKits; track kit.domainId) {
-            <button
-              type="button"
-              class="pill-btn"
-              [class.is-active]="segmentStoreFilter === kit.domainId"
-              (click)="segmentStoreFilter = kit.domainId"
-            >
-              {{ kit.shopName }}
-            </button>
-          }
-        </div>
-      }
+      </select>
     </div>
 
     @if (loading) {
       <div class="ui-loading" role="status">
-        <div><div class="ui-spinner"></div>Se încarcă datele...</div>
+        <div><div class="ui-spinner"></div>Se încarcă</div>
       </div>
     } @else if (homeTab === 'campaigns') {
-      @if (!campaigns.length) {
+      @if (warmupStates.length) {
+        <section aria-labelledby="quota-title">
+          <h2 id="quota-title" class="small-title">Cât mai poți trimite azi</h2>
+          <div class="ui-stats quota">
+            @for (state of warmupStates; track state.domainId) {
+              <div>
+                <span>{{ storeName(state.domainId, state.shopDomain) }}</span>
+                @if (state.circuitTrippedAt) {
+                  <strong class="is-bad">Oprit</strong>
+                  <small>Prea multe adrese respinse sau reclamații</small>
+                } @else {
+                  <strong>{{ remainingToday(state) | number }}</strong>
+                  <small>{{ state.sentTodayCount | number }} trimise din {{ state.dailyCap | number }}</small>
+                }
+              </div>
+            }
+          </div>
+        </section>
+      }
+
+      @if (!homeCampaigns.length) {
         <div class="ui-empty">
-          @if (templates.length) {
-            <p>Nicio campanie creată încă. Apasă „+ Campanie nouă” pentru a începe ghidul în 4 pași.</p>
-          } @else {
-            <p>
-              Pentru a crea o campanie ai nevoie de cel puțin un șablon publicat în Studio.
-              <a class="ui-link" routerLink="/marketing/templates">Deschide șabloanele →</a>
-            </p>
-          }
+          <div>
+            @if (!templates.length) {
+              <p>Ai nevoie de un șablon publicat înainte de prima campanie.</p>
+              <a class="ui-button" routerLink="/marketing/templates">Deschide șabloanele</a>
+            } @else if (campaigns.length) {
+              <p>Magazinul ales nu are campanii.</p>
+            } @else {
+              <p>Nicio campanie încă. Alegi un șablon, apoi cine îl primește.</p>
+              <button class="ui-button ui-button--primary" type="button" (click)="openCreate()">Campanie nouă</button>
+            }
+          </div>
         </div>
       } @else {
         <div class="ui-table-wrap">
           <table class="ui-table">
             <thead>
               <tr>
-                <th>Campanie &amp; Magazin</th>
-                <th>Șablon email</th>
-                <th class="is-number">Destinatari</th>
+                <th>Campanie</th>
                 <th>Stare</th>
-                <th>Ultimul test / Programare</th>
-                <th>Acțiune</th>
+                <th class="is-number">Destinatari</th>
+                <th class="is-number">Deschideri</th>
+                <th class="is-number">Clickuri</th>
+                <th class="is-number">Dezabonări</th>
+                <th>Modificată</th>
               </tr>
             </thead>
             <tbody>
-              @for (campaign of campaigns; track campaign.id) {
+              @for (campaign of homeCampaigns; track campaign.id) {
                 <tr>
                   <td>
-                    <a
-                      class="ui-link"
-                      routerLink="/marketing/campaigns"
-                      [queryParams]="{ campaign: campaign.id }"
-                    >
-                      <strong>{{ campaign.name }}</strong>
+                    <a class="ui-link name" [routerLink]="[]" [queryParams]="{ campaign: campaign.id, step: campaign.sentCount ? 'launch' : 'audience' }">
+                      {{ campaign.name }}
                     </a>
                     <div class="ui-table__muted">
-                      {{ storeName(campaign.domainId || campaign.template?.domainId, campaign.shopDomain) }}
+                      {{ storeName(campaign.domainId || campaign.template.domainId, campaign.shopDomain) }}, șablon {{ campaign.template.name }}
                     </div>
                   </td>
                   <td>
-                    {{ campaign.template.name }}
-                    <span class="ui-table__muted">v{{ campaign.templateVersion.version }}</span>
+                    <span class="ui-badge" [ngClass]="statusTone(campaign.status)">{{ statusLabel(campaign.status) }}</span>
+                    @if (campaign.status === 'scheduled' && campaign.scheduledAt) {
+                      <div class="ui-table__muted">{{ campaign.scheduledAt | date: 'd MMM, HH:mm' }}</div>
+                    }
                   </td>
                   <td class="is-number">
                     @if (campaign.snapshotAt) {
-                      <strong>{{ campaign.snapshotCount | number }}</strong>
-                      <div class="ui-table__muted">listă confirmată</div>
+                      {{ (campaign.sentCount || campaign.snapshotCount) | number }}
                     } @else {
-                      <span class="ui-table__muted">În selecție</span>
+                      <span class="ui-table__muted">neconfirmați</span>
                     }
                   </td>
-                  <td>
-                    <span
-                      class="ui-badge"
-                      [ngClass]="campaign.status === 'ready' || campaign.status === 'completed' ? 'ui-badge--success' : campaign.status === 'paused' ? 'ui-badge--danger' : 'ui-badge--muted'"
-                    >
-                      {{ statusLabel(campaign.status) }}
-                    </span>
-                  </td>
-                  <td class="ui-table__muted">
-                    @if (campaign.scheduledAt) {
-                      Programat: {{ campaign.scheduledAt | date: 'd MMM, HH:mm' }}
-                    } @else if (campaign.dryRunAt) {
-                      Simulat: {{ campaign.dryRunAt | date: 'd MMM, HH:mm' }}
-                    } @else {
-                      Neprogramată încă
-                    }
-                  </td>
-                  <td>
-                    <a
-                      class="ui-button ui-button--sm"
-                      routerLink="/marketing/campaigns"
-                      [queryParams]="{ campaign: campaign.id }"
-                    >
-                      Deschide →
-                    </a>
-                  </td>
+                  @if (campaign.deliveredCount) {
+                    <td class="is-number">
+                      {{ openRate(campaign) | percent: '1.1-1' }}
+                      <div class="ui-table__muted">{{ campaign.uniqueOpenCount | number }}</div>
+                    </td>
+                    <td class="is-number">
+                      {{ clickRate(campaign) | percent: '1.1-1' }}
+                      <div class="ui-table__muted">{{ campaign.uniqueClickCount | number }}</div>
+                    </td>
+                    <td class="is-number">{{ campaign.unsubscribeCount | number }}</td>
+                  } @else {
+                    <td colspan="3" class="is-number ui-table__muted">încă netrimisă</td>
+                  }
+                  <td class="ui-table__muted">{{ campaign.updatedAt | date: 'd MMM, HH:mm' }}</td>
                 </tr>
               }
             </tbody>
           </table>
         </div>
       }
+    } @else if (!homeSegments.length) {
+      <div class="ui-empty">
+        <div>
+          <p>Un segment este un grup de clienți pe care îl refolosești în campanii.</p>
+          <button class="ui-button ui-button--primary" type="button" (click)="openSegment()">Segment nou</button>
+        </div>
+      </div>
     } @else {
-      <!-- SEGMENTS & BATCH TRACEABILITY TAB -->
-      @if (!filteredHomeSegments.length) {
-        <div class="ui-empty">
-          <p>Niciun segment găsit pentru filtrul ales.</p>
-          <button class="ui-button ui-button--primary" type="button" (click)="openNewSegmentModal()">
-            + Creează segment sau importă listă CSV
-          </button>
-        </div>
-      } @else {
-        <div class="seg-grid">
-          @for (seg of filteredHomeSegments; track seg.id) {
-            @let trace = segmentTrace(seg.id);
-            <article class="seg-card" [class.is-batch]="trace?.isBatch || seg.isLocked">
-              <div>
-                <div class="seg-card__head">
-                  <div>
-                    <strong>{{ seg.name }}</strong>
-                    <div class="seg-card__store">
-                      {{ storeName(seg.domainId, seg.shopDomain) }} ·
-                      {{ seg.isLocked ? '🔒 Batch / Listă înghețată' : '⚡ Dinamic (se actualizează la comenzi)' }}
-                    </div>
+      <div class="ui-table-wrap">
+        <table class="ui-table segments">
+          <thead>
+            <tr>
+              <th>Segment</th>
+              <th class="is-number">Contacte</th>
+              <th>Ultima folosire</th>
+              <th><span class="visually-hidden">Acțiuni</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (group of homeSegments; track group.segment.id) {
+              @let segment = group.segment;
+              @let isOpen = openGroups.has(+segment.id);
+              <tr>
+                <td>
+                  <span class="name">{{ segment.name }}</span>
+                  @if (segment.isRiskyName) {
+                    <span class="ui-badge ui-badge--warning">De verificat</span>
+                  }
+                  <div class="ui-table__muted">{{ segmentSentence(segment) }}</div>
+                  <div class="ui-table__muted">
+                    {{ storeName(segment.domainId, segment.shopDomain) }}, {{ segment.isLocked ? 'listă fixă' : 'se actualizează singur' }}
                   </div>
-                  <span class="ui-badge ui-badge--muted">{{ seg.cachedCount | number }} contacte</span>
-                </div>
-
-                @if (seg.description) {
-                  <p style="font-size:0.78rem;color:var(--color-muted);margin-top:6px;">
-                    {{ seg.description }}
-                  </p>
-                }
-              </div>
-
-              <div class="seg-card__trace">
-                @if (trace && trace.campaignsCount > 0) {
-                  <div>
-                    📬 <b>Folosit în {{ trace.campaignsCount }} {{ trace.campaignsCount === 1 ? 'campanie' : 'campanii' }}</b>
-                    · Ultima: <em>{{ trace.lastCampaignName }}</em>
-                    @if (trace.lastUsedAt) {
-                      ({{ trace.lastUsedAt | date: 'd MMM' }})
+                  @if (group.batches.length) {
+                    <button class="lots" type="button" [attr.aria-expanded]="isOpen" (click)="toggleGroup(group)">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg>
+                      {{ group.batches.length }} {{ group.batches.length === 1 ? 'lot' : 'loturi' }}{{ group.nextBatch ? ', urmează ' + batchName(group.nextBatch).toLowerCase() : ', toate folosite' }}
+                    </button>
+                  }
+                </td>
+                <td class="is-number">{{ segment.cachedCount | number }}</td>
+                <td><ng-container *ngTemplateOutlet="usage; context: { $implicit: segment }" /></td>
+                <td>
+                  <div class="ui-table__actions">
+                    @if (group.nextBatch; as next) {
+                      <button class="ui-button ui-button--sm" type="button" [disabled]="!templates.length" (click)="openCreate(next)">
+                        Trimite {{ batchName(next).toLowerCase() }}
+                      </button>
+                    } @else {
+                      <button class="ui-button ui-button--sm" type="button" [disabled]="!templates.length" (click)="openCreate(segment)">
+                        Creează campanie
+                      </button>
                     }
+                    <button class="ui-button ui-button--sm" type="button" (click)="openSplitModal(segment)">Împarte</button>
+                    <button class="ui-button ui-button--sm" type="button" (click)="openSegment(segment)">
+                      {{ segment.isLocked ? 'Redenumește' : 'Editează' }}
+                    </button>
+                    <button class="ui-icon-button" type="button" [attr.aria-label]="'Șterge segmentul ' + segment.name" (click)="deleteSegment(segment)">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10.5 11v4.5M13.5 11v4.5"></path></svg>
+                    </button>
                   </div>
-                } @else {
-                  <div style="color:var(--color-success);font-weight:600;">
-                    🟢 Netrimis încă — disponibil pentru următoarea campanie
-                  </div>
+                </td>
+              </tr>
+              @if (isOpen) {
+                @for (batch of group.batches; track batch.id) {
+                  <tr class="lot">
+                    <td>{{ batchName(batch) }}</td>
+                    <td class="is-number">{{ batch.cachedCount | number }}</td>
+                    <td><ng-container *ngTemplateOutlet="usage; context: { $implicit: batch }" /></td>
+                    <td>
+                      <div class="ui-table__actions">
+                        <button class="ui-button ui-button--sm" type="button" [disabled]="!templates.length" (click)="openCreate(batch)">
+                          Creează campanie
+                        </button>
+                        <button class="ui-icon-button" type="button" [attr.aria-label]="'Șterge ' + segmentFullName(batch)" (click)="deleteSegment(batch)">
+                          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10.5 11v4.5M13.5 11v4.5"></path></svg>
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
                 }
-
-                @if (seg.isLocked && trace) {
-                  <div class="seg-card__hygiene">
-                    <span>✓ {{ trace.activeSafeMembers | number }} eligibili azi</span>
-                    @if (trace.confirmedActiveMembers > 0) {
-                      <span style="color:var(--color-success);">· {{ trace.confirmedActiveMembers | number }} activi (Open/Click)</span>
-                    }
-                    @if (trace.cleanedPostSendMembers > 0) {
-                      <span style="color:var(--color-danger);">· {{ trace.cleanedPostSendMembers | number }} curățați automat post-trimitere</span>
-                    }
-                  </div>
-                }
-              </div>
-
-              <div class="seg-card__actions">
-                <button
-                  class="ui-button ui-button--sm ui-button--primary"
-                  type="button"
-                  (click)="openCreate(seg)"
-                  [disabled]="!templates.length"
-                >
-                  🚀 Lansează campanie pe acest lot
-                </button>
-                <button
-                  class="ui-button ui-button--sm"
-                  type="button"
-                  (click)="openSplitModal(seg)"
-                >
-                  ✂ Împarte în Batch-uri
-                </button>
-              </div>
-            </article>
-          }
-        </div>
-      }
+              }
+            }
+          </tbody>
+        </table>
+      </div>
     }
   } @else {
-    <!-- ==================== OPEN CAMPAIGN: 4-STEP GUIDED WIZARD ==================== -->
+    <!-- ============ One campaign ============ -->
     <nav aria-label="Pașii campaniei">
       <ol class="steps">
-        @for (item of steps; track item; let sIdx = $index) {
-          <li [attr.data-state]="stepState(item)" [class.is-active]="step === item">
-            <button
-              type="button"
-              (click)="goTo(item)"
-              [attr.aria-current]="step === item ? 'step' : null"
-            >
+        @for (item of steps; track item; let index = $index) {
+          @let state = stepState(item);
+          <li [attr.data-state]="state" [class.is-active]="step === item">
+            <button type="button" [attr.aria-current]="step === item ? 'step' : null" (click)="goTo(item)">
               <i aria-hidden="true">
-                @if (stepState(item) === 'ok') {
+                @if (state === 'ok') {
                   <svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg>
-                } @else if (stepState(item) === 'bad') {
-                  !
                 } @else {
-                  {{ sIdx + 1 }}
+                  {{ state === 'bad' ? '!' : index + 1 }}
                 }
               </i>
               <span>
                 <b>{{ stepTitles[item] }}</b>
-                <small>
-                  @switch (item) {
-                    @case ('audience') {
-                      {{ recipientCount === null ? 'Se numără...' : (recipientCount | number) + ' destinatari eligibili' }}
-                    }
-                    @case ('content') {
-                      {{ selected.template.name }} (v{{ selected.templateVersion.version }})
-                    }
-                    @case ('check') {
-                      {{ checking ? 'Se verifică...' : problemCount ? problemCount + ' de rezolvat' : locked ? 'Listă confirmată' : 'Gata de confirmare' }}
-                    }
-                    @case ('launch') {
-                      {{ selected.scheduledAt ? 'Programată' : selected.dryRunAt ? 'Simulare rulată' : 'Programare & Rezultate RON' }}
-                    }
-                  }
-                </small>
+                <small>{{ stepNote(item) }}</small>
               </span>
             </button>
           </li>
@@ -365,633 +273,411 @@
     <div class="work">
       <div class="work__main">
         @switch (step) {
-          <!-- ==================== STEP 1: AUDIENCE & BATCHES ==================== -->
           @case ('audience') {
-            <section class="panel-box">
-              <header class="section-title">
-                <h2 class="step-focus-heading" tabindex="-1">A. Pentru ce magazin trimitem campania?</h2>
-                <p>Dezabonații și comenzile se calculează separat pe magazinul ales.</p>
-              </header>
-              <div class="store-radios" role="radiogroup" aria-label="Magazinul campaniei">
-                @for (kit of brandKits; track kit.domainId) {
-                  <button
-                    type="button"
-                    class="store-choice"
-                    [class.is-selected]="(filter.domainId || 1) === kit.domainId"
-                    [disabled]="locked"
-                    (click)="onCampaignStoreChange(kit.domainId)"
-                  >
-                    <strong>{{ kit.shopName }}</strong>
-                    <small>{{ kit.senderEmail }}</small>
-                  </button>
+            @if (locked) {
+              <section>
+                <h2 class="step-focus-heading" tabindex="-1">Lista este confirmată</h2>
+                <p class="lead">
+                  Salvată pe {{ selected.snapshotAt | date: 'd MMMM, HH:mm' }}. Nu se mai schimbă, ca să știi exact cine a primit emailul.
+                </p>
+                <ul class="facts">
+                  @for (fact of audienceFacts; track fact) {
+                    <li>{{ fact }}</li>
+                  }
+                </ul>
+              </section>
+            } @else {
+              <section>
+                <h2 class="step-focus-heading" tabindex="-1">Cine primește</h2>
+                <div class="choices">
+                  <div class="ui-field">
+                    <label class="ui-label" for="store">Magazin</label>
+                    <select id="store" class="ui-select" [ngModel]="+(filter.domainId || 1)" (ngModelChange)="onCampaignStoreChange($event)">
+                      @for (kit of brandKits; track kit.domainId) {
+                        <option [ngValue]="+kit.domainId">{{ kit.shopName }}</option>
+                      }
+                    </select>
+                  </div>
+                  <div class="switcher" role="group" aria-label="Cine primește">
+                    <button type="button" [attr.aria-pressed]="audienceMode === 'all'" (click)="setAudienceMode('all')">Toți clienții</button>
+                    <button type="button" [attr.aria-pressed]="audienceMode === 'segments'" (click)="setAudienceMode('segments')">Doar anumite segmente</button>
+                  </div>
+                </div>
+                @if (audienceMode === 'segments') {
+                  <ng-container *ngTemplateOutlet="picker; context: { exclude: false }" />
+                  @if (filter.includeSegmentIds?.length) {
+                    <p class="note">Alese: {{ segmentNames(filter.includeSegmentIds) }}.</p>
+                  }
+                  @if (overlapping) {
+                    <p class="note">Segmentele alese se suprapun. Cine apare în mai multe primește un singur email.</p>
+                  }
                 }
-              </div>
-            </section>
+              </section>
 
-            <section class="panel-box">
-              <header class="section-title">
-                <h2>B. Alege un Segment sau un Batch urmăribil (recomandat)</h2>
-                <button
-                  class="ui-button ui-button--sm"
-                  type="button"
-                  (click)="openNewSegmentModal()"
-                  [disabled]="locked"
-                >
-                  + Importă listă ZeroBounce / Segment nou
-                </button>
-                <p>
-                  Bifează „Include” pe batch-ul căruia vrei să îi trimiți azi (sau lasă nebifat pentru toți clienții eligibili ai magazinului).
-                </p>
-              </header>
-
-              @if (!campaignStoreSegments.length) {
-                <p style="color:var(--color-muted);font-size:0.85rem;">
-                  Niciun segment salvat pe acest magazin încă.
-                </p>
-              } @else {
-                <div class="seg-pick-list">
-                  @for (seg of campaignStoreSegments; track seg.id) {
-                    @let inc = isSegmentIncluded(seg.id);
-                    @let exc = isSegmentExcluded(seg.id);
-                    @let trace = segmentTrace(seg.id);
-                    <div class="seg-pick" [class.is-inc]="inc" [class.is-exc]="exc">
-                      <div>
-                        <strong>{{ seg.name }}</strong>
-                        <div style="font-size:0.74rem;color:var(--color-muted);">
-                          {{ seg.cachedCount | number }} contacte ·
-                          @if (trace && trace.campaignsCount > 0) {
-                            Folosit în {{ trace.campaignsCount }} camp.
-                          } @else {
-                            <span style="color:var(--color-success);font-weight:600;">Netrimis încă</span>
-                          }
-                        </div>
-                      </div>
-                      <div class="seg-pick__btns">
-                        <button
-                          type="button"
-                          [disabled]="locked"
-                          (click)="toggleIncludeSegment(seg)"
-                        >
-                          {{ inc ? '✓ Inclus' : '+ Include' }}
-                        </button>
-                        <button
-                          type="button"
-                          [disabled]="locked"
-                          (click)="toggleExcludeSegment(seg)"
-                          title="Exclude acești clienți din campanie"
-                        >
-                          {{ exc ? '✕ Exclus' : 'Exclude' }}
-                        </button>
-                      </div>
-                    </div>
+              <section>
+                <h2>Cine nu primește</h2>
+                <p class="lead">Dezabonații și adresele neverificate sau blocate nu primesc niciodată.</p>
+                <div class="option">
+                  <label>
+                    <input type="checkbox" [ngModel]="!!filter.skipEmailedWithinDays" (ngModelChange)="filter.skipEmailedWithinDays = $event ? 3 : undefined; filterChanged()" />
+                    Sari peste cine a primit recent un email
+                  </label>
+                  @if (filter.skipEmailedWithinDays) {
+                    <select class="ui-select" aria-label="Perioada fără emailuri" [(ngModel)]="filter.skipEmailedWithinDays" (ngModelChange)="filterChanged()">
+                      <option [ngValue]="1">în ultimele 24 de ore</option>
+                      <option [ngValue]="3">în ultimele 3 zile</option>
+                      <option [ngValue]="7">în ultimele 7 zile</option>
+                      <option [ngValue]="14">în ultimele 14 zile</option>
+                      <option [ngValue]="30">în ultimele 30 de zile</option>
+                    </select>
                   }
                 </div>
-              }
+                <div class="option">
+                  <label>
+                    <input type="checkbox" [ngModel]="excludeOn" (ngModelChange)="setExcludeOn($event)" />
+                    Scoate anumite segmente
+                  </label>
+                </div>
+                @if (excludeOn) {
+                  <ng-container *ngTemplateOutlet="picker; context: { exclude: true }" />
+                  @if (filter.excludeSegmentIds?.length) {
+                    <p class="note">Scoase: {{ segmentNames(filter.excludeSegmentIds) }}.</p>
+                  }
+                }
+              </section>
 
-              @if (preview?.segmentBreakdown?.length) {
-                <div style="margin-top:10px;font-size:0.8rem;color:var(--color-muted);">
-                  <b>Suprapunere segmente incluse:</b>
-                  @for (sb of preview!.segmentBreakdown!; track sb.segmentId) {
-                    <span style="margin-left:8px;">
-                      {{ sb.name }}: <b>{{ sb.total | number }}</b> ({{ sb.unique | number }} unici)
-                    </span>
+              <section>
+                <h2>Câți cel mult</h2>
+                <div class="limit">
+                  <input class="ui-input" type="number" min="1" max="10000" aria-label="Numărul maxim de destinatari" [(ngModel)]="filter.limit" (ngModelChange)="filterChanged()" />
+                  <span>destinatari</span>
+                  @if (warmupForDomain(); as quota) {
+                    @let left = remainingToday(quota);
+                    @if (left && left !== filterLimit && !quota.circuitTrippedAt) {
+                      <button class="ui-button ui-button--sm" type="button" (click)="setLimit(left)">
+                        Pune cât mai poți trimite azi: {{ left | number }}
+                      </button>
+                    }
                   }
                 </div>
-              }
-            </section>
+                <p class="note">Dacă se potrivesc mai mulți, intră întâi cei care au comandat sau au deschis emailuri recent.</p>
+              </section>
 
-            <section class="panel-box">
-              <header class="section-title">
-                <h2>C. Filtre rapide după comenzi, pauză între emailuri &amp; mărime lot</h2>
-                <p>{{ locked ? 'Lista este deja confirmată și blocată pentru această campanie.' : 'Numărul de destinatari se recalculează automat.' }}</p>
-              </header>
-
-              <!-- Quick Fatigue Guard -->
-              <div style="margin-bottom:14px;">
-                <span style="display:block;font-size:0.82rem;font-weight:600;margin-bottom:6px;">
-                  Protecție anti-oboseală (nu trimite celor care au mai primit o campanie recent):
-                </span>
-                <div class="pill-group">
-                  <button type="button" class="pill-btn" [disabled]="locked" [class.is-active]="!filter.skipEmailedWithinDays" (click)="setFatigueDays(undefined)">
-                    Fără pauză
-                  </button>
-                  <button type="button" class="pill-btn" [disabled]="locked" [class.is-active]="filter.skipEmailedWithinDays === 1" (click)="setFatigueDays(1)">
-                    Ultimele 24 ore
-                  </button>
-                  <button type="button" class="pill-btn" [disabled]="locked" [class.is-active]="filter.skipEmailedWithinDays === 3" (click)="setFatigueDays(3)">
-                    Ultimele 3 zile (Recomandat)
-                  </button>
-                  <button type="button" class="pill-btn" [disabled]="locked" [class.is-active]="filter.skipEmailedWithinDays === 7" (click)="setFatigueDays(7)">
-                    Ultimele 7 zile
-                  </button>
-                </div>
-              </div>
-
-              <!-- Quick Batch / Limit buttons -->
-              <div style="margin-bottom:14px;">
-                <span style="display:block;font-size:0.82rem;font-weight:600;margin-bottom:6px;">
-                  Câți destinatari maxim să intre în această campanie (cei mai recenți clienți primii):
-                </span>
-                <div class="pill-group">
-                  <button type="button" class="pill-btn" [disabled]="locked" [class.is-active]="filter.limit === 500" (click)="setQuickLimit(500)">
-                    500 (Warm-Up Etapa 1)
-                  </button>
-                  <button type="button" class="pill-btn" [disabled]="locked" [class.is-active]="filter.limit === 1000" (click)="setQuickLimit(1000)">
-                    1.000
-                  </button>
-                  <button type="button" class="pill-btn" [disabled]="locked" [class.is-active]="filter.limit === 2500" (click)="setQuickLimit(2500)">
-                    2.500
-                  </button>
-                  <button type="button" class="pill-btn" [disabled]="locked" [class.is-active]="filter.limit === 5000" (click)="setQuickLimit(5000)">
-                    5.000
-                  </button>
-                  <button type="button" class="pill-btn" [disabled]="locked" [class.is-active]="filter.limit === 10000" (click)="setQuickLimit(10000)">
-                    10.000 (Maxim)
-                  </button>
-                </div>
-              </div>
-
-              <fieldset class="filters" [disabled]="locked || actionLoading" (change)="countAudience()">
-                <legend class="visually-hidden" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;">Filtre avansate audiență</legend>
-
-                <div class="ui-field">
-                  <label class="ui-label" for="f-ordered-days">Au comandat în ultimele (zile)</label>
-                  <input id="f-ordered-days" class="ui-input" type="number" name="orderedWithinDays" min="1" max="3650" [(ngModel)]="filter.orderedWithinDays" placeholder="Ex: 60" />
-                </div>
-
-                <div class="ui-field">
-                  <label class="ui-label" for="f-min-orders">Număr minim comenzi</label>
-                  <input id="f-min-orders" class="ui-input" type="number" name="minOrders" min="0" max="1000" [(ngModel)]="filter.minOrders" placeholder="Ex: 1 sau 2" />
-                </div>
-
-                <div class="ui-field">
-                  <label class="ui-label" for="f-min-spent">Total cumpărături minim (RON)</label>
-                  <input id="f-min-spent" class="ui-input" type="number" name="minTotalSpent" min="0" [(ngModel)]="filter.minTotalSpent" placeholder="Ex: 300" />
-                </div>
-
-                <div class="ui-field">
-                  <label class="ui-label" for="f-city">Oraș / Județ (opțional)</label>
-                  <input id="f-city" class="ui-input" type="text" name="city" maxlength="100" [(ngModel)]="filter.city" placeholder="Ex: București" />
-                </div>
-
-                <div class="ui-field">
-                  <label class="ui-label" for="f-limit">Limită exactă destinatari (1–10.000)</label>
-                  <input id="f-limit" class="ui-input" type="number" name="limit" min="1" max="10000" [(ngModel)]="filter.limit" />
-                </div>
-              </fieldset>
-            </section>
-
-            <section class="panel-box">
-              <header class="section-title">
-                <h2>D. Câți clienți rămân pe lista curată de trimitere</h2>
-                <p> Adresele invalide, dezabonații și cele neconfirmate sunt excluse automat.</p>
-              </header>
-              <div class="flow" [class.is-updating]="previewLoading" [attr.aria-busy]="previewLoading">
-                @if (previewError) {
-                  <div class="flow__empty">
-                    <p>{{ previewError }}</p>
-                    <button class="ui-button" type="button" (click)="countAudience()">Recalculează</button>
+              <details class="more" [open]="extraFilterCount > 0">
+                <summary>
+                  Alte filtre
+                  @if (extraFilterCount) {
+                    <span class="ui-badge ui-badge--info">{{ extraFilterCount }} {{ extraFilterCount === 1 ? 'activ' : 'active' }}</span>
+                  }
+                </summary>
+                <div class="filters">
+                  <div class="ui-field">
+                    <label class="ui-label" for="f-recent">Au comandat în ultimele (zile)</label>
+                    <input id="f-recent" class="ui-input" type="number" min="1" max="3650" [(ngModel)]="filter.orderedWithinDays" (ngModelChange)="filterChanged()" />
                   </div>
-                } @else if (recipientCount === null) {
-                  <div class="flow__empty" role="status">
-                    <div class="ui-spinner"></div>Se numără contactele eligibile...
+                  <div class="ui-field">
+                    <label class="ui-label" for="f-lapsed">Nu au comandat în ultimele (zile)</label>
+                    <input id="f-lapsed" class="ui-input" type="number" min="1" max="3650" [(ngModel)]="filter.notOrderedWithinDays" (ngModelChange)="filterChanged()" />
                   </div>
-                } @else {
+                  <div class="ui-field">
+                    <label class="ui-label" for="f-orders">Cel puțin atâtea comenzi</label>
+                    <input id="f-orders" class="ui-input" type="number" min="0" max="1000" [(ngModel)]="filter.minOrders" (ngModelChange)="filterChanged()" />
+                  </div>
+                  <div class="ui-field">
+                    <label class="ui-label" for="f-spent">Au cheltuit cel puțin (lei)</label>
+                    <input id="f-spent" class="ui-input" type="number" min="0" [(ngModel)]="filter.minTotalSpent" (ngModelChange)="filterChanged()" />
+                  </div>
+                  <div class="ui-field">
+                    <label class="ui-label" for="f-city">Orașul</label>
+                    <input id="f-city" class="ui-input" type="text" maxlength="100" [(ngModel)]="filter.city" (ngModelChange)="filterChanged()" />
+                  </div>
+                </div>
+              </details>
+            }
+
+            @if (recipientCount !== null && matchedCount) {
+              <section>
+                <h2>De ce nu primesc toți</h2>
+                <div class="flow" [class.is-updating]="previewLoading">
                   <div class="flow__ends">
-                    <div>
-                      <strong>{{ matchedCount | number }}</strong>
-                      {{ locked ? 'contacte verificate' : 'contacte găsite în bază' }}
-                    </div>
-                    <div>
-                      <strong>{{ recipientCount | number }}</strong>
-                      {{ locked ? 'pe lista confirmată' : 'vor primi acest email' }}
-                    </div>
+                    <div><strong>{{ matchedCount | number }}</strong> se potrivesc</div>
+                    <div><strong>{{ recipientCount | number }}</strong> primesc emailul</div>
                   </div>
-                  @if (matchedCount) {
-                    <app-audience-flow [matched]="matchedCount" [recipients]="recipientCount" [exits]="exits" />
-                  } @else {
-                    <p>Niciun client nu corespunde filtrelor actuale. Lărgește filtrele de mai sus.</p>
-                  }
-                }
-              </div>
-            </section>
+                  <app-audience-flow [matched]="matchedCount" [recipients]="recipientCount" [exits]="exits" />
+                </div>
+              </section>
+            }
           }
 
-          <!-- ==================== STEP 2: EMAIL CONTENT ==================== -->
           @case ('content') {
-            <section class="panel-box">
-              <header class="section-title">
-                <h2 class="step-focus-heading" tabindex="-1">Șablonul și Subiectul emailului</h2>
-                <a
-                  class="ui-button ui-button--sm"
-                  [routerLink]="['/marketing/templates', selected.template.id, 'edit']"
-                >
-                  ✎ Editează șablonul în Studio Vizual
-                </a>
-                <p>
-                  Campania folosește versiunea publicată v{{ selected.templateVersion.version }} a șablonului „{{ selected.template.name }}”.
-                </p>
-              </header>
-
-              @if (!locked && templatesForSelectedCampaign.length > 1) {
-                <div class="ui-field" style="max-width:440px;">
-                  <label class="ui-label" for="camp-tpl-switch">Schimbă șablonul publicat</label>
-                  <select
-                    id="camp-tpl-switch"
-                    class="ui-select"
-                    [ngModel]="selected.template.id"
-                    (ngModelChange)="onChangeCampaignTemplate(+$event)"
-                  >
-                    @for (tpl of templatesForSelectedCampaign; track tpl.id) {
-                      <option [value]="tpl.id">{{ tpl.name }} (v{{ tpl.currentVersion }})</option>
+            <section>
+              <h2 class="step-focus-heading" tabindex="-1">Emailul trimis</h2>
+              <div class="choices">
+                <div class="ui-field grow">
+                  <label class="ui-label" for="template">Șablon publicat</label>
+                  <select id="template" class="ui-select" [disabled]="locked || draftPending" [ngModel]="+selected.template.id" (ngModelChange)="onChangeCampaignTemplate($event)">
+                    @for (item of templatesOfStore(filter.domainId); track item.id) {
+                      <option [ngValue]="+item.id">{{ item.name }}</option>
+                    }
+                    @if (hasForeignTemplate()) {
+                      <option [ngValue]="+selected.template.id">{{ selected.template.name }} ({{ storeName(selected.template.domainId) }})</option>
                     }
                   </select>
                 </div>
-              }
-
-              <dl class="texts">
-                <div>
-                  <dt>Titlul văzut în Inbox (Subiect)</dt>
-                  <dd>{{ content?.renderedSubject || selected.templateVersion.subject || '(Fără subiect)' }}</dd>
-                </div>
-                <div>
-                  <dt>Textul gri de lângă titlu (Previzualizare)</dt>
-                  <dd>{{ content?.renderedPreheader || selected.templateVersion.preheader || '(Fără text secundar)' }}</dd>
-                </div>
-              </dl>
+                <a class="ui-button" [routerLink]="['/marketing/templates', selected.template.id, 'edit']">Deschide în Studio</a>
+              </div>
+              <p class="note">
+                Campania folosește versiunea {{ selected.templateVersion.version }}. Ce schimbi în Studio după aceea nu ajunge aici decât dacă alegi din nou șablonul.
+              </p>
             </section>
 
-            <section class="panel-box">
-              <header class="section-title">
-                <h2>Cum arată emailul pe calculator și pe telefon</h2>
-                <div class="sizes" role="group" aria-label="Dimensiune ecran">
-                  <button type="button" [attr.aria-pressed]="previewSize === 'desktop'" (click)="previewSize = 'desktop'">
-                    Desktop 600px
-                  </button>
-                  <button type="button" [attr.aria-pressed]="previewSize === 'phone'" (click)="previewSize = 'phone'">
-                    Telefon 375px
-                  </button>
+            <section>
+              <div class="title-row">
+                <h2>Cum arată la client</h2>
+                <div class="switcher" role="group" aria-label="Dimensiunea ecranului">
+                  <button type="button" [attr.aria-pressed]="previewSize === 'desktop'" (click)="previewSize = 'desktop'">Calculator</button>
+                  <button type="button" [attr.aria-pressed]="previewSize === 'phone'" (click)="previewSize = 'phone'">Telefon</button>
                 </div>
-              </header>
+              </div>
               <div class="stage">
                 @if (contentHtml) {
-                  <iframe
-                    title="Previzualizare email campanie"
-                    sandbox=""
-                    [style.max-width.px]="previewSize === 'phone' ? 375 : 640"
-                    [attr.srcdoc]="contentHtml"
-                  ></iframe>
+                  <div class="mail" [style.max-width.px]="previewSize === 'phone' ? 375 : 640">
+                    <div class="mail__head">
+                      <b>{{ content?.renderedSubject || 'Fără subiect' }}</b>
+                      <p>{{ content?.renderedPreheader }}</p>
+                      <small>{{ storeName(filter.domainId) }}, {{ storeKit(filter.domainId).senderEmail }}</small>
+                    </div>
+                    <iframe title="Previzualizarea emailului" sandbox="" [attr.srcdoc]="contentHtml"></iframe>
+                  </div>
                 } @else if (contentError) {
-                  <div class="flow__empty">
-                    <p>{{ contentError }}</p>
-                    <button class="ui-button" type="button" (click)="retryChecks()">Reîncearcă</button>
+                  <div class="ui-empty">
+                    <div>
+                      <p>{{ contentError }}</p>
+                      <button class="ui-button" type="button" (click)="retryChecks()">Încearcă din nou</button>
+                    </div>
                   </div>
                 } @else {
-                  <div class="flow__empty" role="status">
-                    <div class="ui-spinner"></div>Se încarcă previzualizarea...
-                  </div>
+                  <div class="ui-loading" role="status"><div><div class="ui-spinner"></div>Se încarcă emailul</div></div>
                 }
               </div>
             </section>
           }
 
-          <!-- ==================== STEP 3: SAFETY CHECKS ==================== -->
           @case ('check') {
-            <section class="verdict" [attr.data-state]="checking ? '' : problemCount ? 'bad' : 'ok'">
+            <section class="verdict" [attr.data-state]="checking ? null : problemCount ? 'bad' : 'ok'">
               <div>
                 @if (checking) {
-                  <h2 class="step-focus-heading" tabindex="-1">Se verifică automat campania...</h2>
+                  <h2 class="step-focus-heading" tabindex="-1">Se verifică</h2>
                 } @else if (problemCount) {
                   <h2 class="step-focus-heading" tabindex="-1">
-                    Rezolvă {{ problemCount === 1 ? '1 problemă' : problemCount + ' probleme' }} înainte de confirmarea listei
+                    {{ problemCount === 1 ? 'Un lucru de rezolvat' : problemCount + ' lucruri de rezolvat' }}{{ locked ? '' : ' înainte să confirmi lista' }}
                   </h2>
-                } @else if (!locked) {
-                  <h2 class="step-focus-heading" tabindex="-1">
-                    Totul este în regulă! Confirmă lista de {{ recipientCount | number }} destinatari
-                  </h2>
-                  <p>După confirmare, lista exactă de destinatari este salvată și poți trece la Simulare sau Programare.</p>
+                } @else if (locked) {
+                  <h2 class="step-focus-heading" tabindex="-1">Listă confirmată, {{ selected.snapshotCount | number }} destinatari</h2>
+                  <p>Salvată pe {{ selected.snapshotAt | date: 'd MMMM, HH:mm' }}.</p>
                 } @else {
-                  <h2 class="step-focus-heading" tabindex="-1">
-                    Lista de {{ selected.snapshotCount | number }} destinatari este confirmată
-                  </h2>
-                  <p>Confirmată la {{ selected.snapshotAt | date: 'd MMM y, HH:mm' }}. Poți trece la Pasul 4.</p>
+                  <h2 class="step-focus-heading" tabindex="-1">Totul e în regulă</h2>
+                  <p>Confirmarea salvează lista exactă. După aceea nu mai poți schimba destinatarii sau șablonul. Nu pleacă niciun email.</p>
                 }
               </div>
-
-              @if (!locked) {
-                <button
-                  class="ui-button ui-button--primary"
-                  type="button"
-                  (click)="freezeAudience()"
-                  [disabled]="!canFreeze"
-                >
-                  {{ actionLoading ? 'Se salvează lista...' : '🔒 Confirmă lista și mergi la Lansare →' }}
-                </button>
-              } @else {
-                <button class="ui-button ui-button--primary" type="button" (click)="goTo('launch')">
-                  Mergi la Pasul 4 (Lansare &amp; Rezultate) →
+              @if (!locked && !problemCount) {
+                <button class="ui-button ui-button--primary" type="button" [disabled]="!canFreeze" (click)="freezeAudience()">
+                  {{ actionLoading ? 'Se salvează lista' : 'Confirmă ' + ((recipientCount | number) || '') + ' destinatari' }}
                 </button>
               }
             </section>
 
             @if (!checking) {
-              @let allChecks = checks;
-              @for (group of checkGroups; track group.level) {
-                @let items = ofLevel(allChecks, group.level);
-                @if (items.length) {
-                  <section class="panel-box">
-                    <header class="section-title"><h2>{{ group.title }}</h2></header>
-                    <ul class="checks">
-                      @for (check of items; track check.title) {
-                        <li>
-                          <i [attr.data-level]="check.level" aria-hidden="true">
-                            <svg viewBox="0 0 24 24">
-                              <path [attr.d]="check.level === 'passed' ? 'm5 12.5 4.5 4.5L19 7.5' : 'M12 6v7M12 17.5v.1'"></path>
-                            </svg>
-                          </i>
-                          <div>
-                            <b>{{ check.title }}</b>
-                            @if (check.detail) { <p>{{ check.detail }}</p> }
-                          </div>
-                          @if (check.action; as action) {
-                            @if (action.link) {
-                              <a class="ui-button ui-button--sm" [routerLink]="action.link">{{ action.label }}</a>
-                            } @else if (action.confirmRisky) {
-                              <button class="ui-button ui-button--sm" type="button" (click)="confirmRiskySegmentsAndRetry()">
-                                {{ action.label }}
-                              </button>
-                            } @else {
-                              <button
-                                class="ui-button ui-button--sm"
-                                type="button"
-                                (click)="action.step ? goTo(action.step) : retryChecks()"
-                              >
-                                {{ action.label }}
-                              </button>
-                            }
-                          }
-                        </li>
+              @let all = checks;
+              @let open = ofLevel(all, 'stop').concat(ofLevel(all, 'look'));
+              @let passed = ofLevel(all, 'passed');
+              @if (open.length) {
+                <ul class="checks">
+                  @for (check of open; track check.title) {
+                    <li>
+                      <i [attr.data-level]="check.level" aria-hidden="true">!</i>
+                      <div>
+                        <b>{{ check.title }}</b>
+                        <span class="visually-hidden">{{ check.level === 'stop' ? 'Oprește campania.' : 'Doar recomandare.' }}</span>
+                        @if (check.detail) { <p>{{ check.detail }}</p> }
+                      </div>
+                      @if (check.action; as action) {
+                        @if (action.link) {
+                          <a class="ui-button ui-button--sm" [routerLink]="action.link">{{ action.label }}</a>
+                        } @else {
+                          <button class="ui-button ui-button--sm" type="button" (click)="runCheckAction(check)">{{ action.label }}</button>
+                        }
                       }
-                    </ul>
-                  </section>
-                }
+                    </li>
+                  }
+                </ul>
+              }
+              @if (passed.length) {
+                <details class="more" [open]="!open.length">
+                  <summary>{{ passed.length }} {{ passed.length === 1 ? 'verificare trecută' : 'verificări trecute' }}</summary>
+                  <ul class="checks">
+                    @for (check of passed; track check.title) {
+                      <li>
+                        <i data-level="passed" aria-hidden="true">
+                          <svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg>
+                        </i>
+                        <div>{{ check.title }}</div>
+                      </li>
+                    }
+                  </ul>
+                </details>
               }
             }
           }
 
-          <!-- ==================== STEP 4: LAUNCH, SCHEDULE, RON & POST-SEND HYGIENE ==================== -->
           @case ('launch') {
             @if (!locked) {
-              <section class="verdict" data-state="bad">
+              <section class="verdict">
                 <div>
-                  <h2 class="step-focus-heading" tabindex="-1">Mai întâi confirmă lista de destinatari la Pasul 3</h2>
-                  <p>Ca să poți testa sau programa campania, lista trebuie confirmată la pasul anterior.</p>
+                  <h2 class="step-focus-heading" tabindex="-1">Confirmă întâi lista</h2>
+                  <p>Proba se face pe lista exactă de destinatari.</p>
                 </div>
-                <button class="ui-button ui-button--primary" type="button" (click)="goTo('check')">
-                  ← Mergi la Pasul 3 (Verificare)
-                </button>
+                <button class="ui-button ui-button--primary" type="button" (click)="goTo('check')">Mergi la verificare</button>
               </section>
             } @else {
-              <!-- 1. Rehearsal / Dry-Run -->
-              <section class="panel-box">
-                <header class="section-title">
-                  <h2 class="step-focus-heading" tabindex="-1">1. Test de siguranță pe toată lista (fără trimitere reală)</h2>
-                  <p>
-                    Verifică fiecare din cei {{ selected.snapshotCount | number }} destinatari încă o dată (dezabonări recente, regulă 80/20). Nu trimite niciun email extern.
-                  </p>
-                </header>
-                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-                  <div>
-                    @if (selected.dryRunAt) {
-                      <b style="color:var(--color-success);">
-                        ✓ Test rulat la {{ selected.dryRunAt | date: 'd MMM y, HH:mm' }}:
-                        {{ selected.dryRunEligibleCount | number }} pregătiți · {{ selected.dryRunSuppressedCount | number }} opriți automat
-                      </b>
-                    } @else {
-                      <span>Niciun test rulat încă pe această campanie.</span>
-                    }
-                  </div>
-                  <button
-                    class="ui-button ui-button--primary"
-                    type="button"
-                    (click)="runDryRun()"
-                    [disabled]="actionLoading || !!problemCount"
-                  >
-                    {{ actionLoading ? 'Se verifică...' : selected.dryRunAt ? '🧪 Rulează din nou simularea' : '🧪 Rulează simularea completă' }}
-                  </button>
+              @if (selected.status === 'scheduled') {
+                <div class="ui-notice ui-notice--warning retry">
+                  <span>
+                    Campania are o programare salvată{{ selected.scheduledAt ? ' pentru ' + (selected.scheduledAt | date: 'd MMMM, HH:mm') : '' }}.
+                    Dacă trimiterea reală se pornește pe server, emailurile pleacă.
+                  </span>
+                  <button class="ui-button ui-button--sm" type="button" [disabled]="actionLoading" (click)="stopSchedule()">Oprește programarea</button>
                 </div>
-              </section>
+              }
 
-              <!-- 2. Schedule & Hourly Engagement -->
-              <section class="panel-box">
-                <header class="section-title">
-                  <h2>2. Programare &amp; Eșalonare în sub-loturi blânde</h2>
-                  @if (opensByHour) {
-                    <span class="ui-badge ui-badge--success">
-                      Ora recomandată România: {{ opensByHour.recommendedLabel }}
-                    </span>
+              @if (!selected.sentCount) {
+                <section>
+                  <h2 class="step-focus-heading" tabindex="-1">Proba campaniei</h2>
+                  <p class="lead">
+                    Trece prin toată lista și oprește pe cine s-a dezabonat sau a devenit nesigur între timp. Nu trimite niciun email.
+                  </p>
+                  @if (selected.dryRunAt) {
+                    <div class="ui-stats">
+                      <div><span>Pot primi emailul</span><strong>{{ selected.dryRunEligibleCount | number }}</strong></div>
+                      <div><span>Opriți acum</span><strong>{{ selected.dryRunSuppressedCount | number }}</strong></div>
+                      <div><span>Ultima probă</span><strong>{{ selected.dryRunAt | date: 'd MMM, HH:mm' }}</strong></div>
+                    </div>
                   }
-                  <p>
-                    Trimiterea externă Amazon SES este oprită momentan pentru siguranță (modul Rehearsal testează programarea fără să trimită emailuri clienților).
-                  </p>
-                </header>
-
-                @if (opensByHour?.hours?.length) {
-                  <div style="margin-bottom:14px;">
-                    <small style="color:var(--color-muted);">Activitate deschideri &amp; click-uri pe ore (00:00 – 23:00, ora României):</small>
-                    <div class="hours-bars" aria-hidden="true">
-                      @let maxH = maxHourActivity();
-                      @for (h of opensByHour!.hours; track h.hour) {
-                        <div
-                          [style.height.%]="8 + ((h.opens + h.clicks) / maxH) * 92"
-                          [title]="h.label + ': ' + h.opens + ' deschideri, ' + h.clicks + ' click-uri'"
-                        ></div>
-                      }
-                    </div>
-                  </div>
-                }
-
-                <div class="filters" style="margin-bottom:14px;">
-                  <div class="ui-field">
-                    <label class="ui-label" for="sched-dt">Data și ora pornirii</label>
-                    <input id="sched-dt" class="ui-input" type="datetime-local" [(ngModel)]="scheduleDateTimeLocal" />
-                  </div>
-                  <div class="ui-field">
-                    <label class="ui-label" for="sched-bsize">Mărime sub-lot livrare</label>
-                    <select id="sched-bsize" class="ui-select" [(ngModel)]="deliveryBatchSize">
-                      <option [ngValue]="50">50 emailuri / tranșă (foarte blând)</option>
-                      <option [ngValue]="100">100 emailuri / tranșă (recomandat)</option>
-                      <option [ngValue]="250">250 emailuri / tranșă</option>
-                    </select>
-                  </div>
-                  <div class="ui-field">
-                    <label class="ui-label" for="sched-int">Pauză între tranșe</label>
-                    <select id="sched-int" class="ui-select" [(ngModel)]="deliveryIntervalSec">
-                      <option [ngValue]="60">60 secunde</option>
-                      <option [ngValue]="120">2 minute</option>
-                      <option [ngValue]="300">5 minute</option>
-                    </select>
-                  </div>
-                </div>
-
-                <button
-                  class="ui-button"
-                  type="button"
-                  (click)="scheduleCampaign(true)"
-                  [disabled]="actionLoading"
-                >
-                  📅 Testează și salvează programarea (Mod Simulare)
-                </button>
-              </section>
-
-              <!-- 3. RON Attribution & Post-Send List Hygiene Report -->
-              @if (resultsReport; as rep) {
-                <section class="panel-box">
-                  <header class="section-title">
-                    <h2>3. Rezultate Vânzări (RON din SuppliKit — fereastră 5 zile)</h2>
-                    <p>Comenzile reale plasate pe {{ rep.shopDomain }} de destinatarii care au interacționat cu campania.</p>
-                  </header>
-                  <div class="kpi-grid">
-                    <div class="kpi-card">
-                      <small>Trimise / Simulate</small>
-                      <strong>{{ (rep.sent || rep.simulated) | number }}</strong>
-                      <span>{{ rep.delivered | number }} confirmate livrate</span>
-                    </div>
-                    <div class="kpi-card">
-                      <small>Deschideri unice</small>
-                      <strong>{{ rep.uniqueOpens | number }}</strong>
-                      <span>{{ rep.totalOpens | number }} deschideri totale</span>
-                    </div>
-                    <div class="kpi-card">
-                      <small>Click-uri în email</small>
-                      <strong>{{ rep.uniqueClicks | number }}</strong>
-                      <span>{{ rep.totalClicks | number }} click-uri totale</span>
-                    </div>
-                    <div class="kpi-card">
-                      <small>Comenzi prin Click (5 zile)</small>
-                      <strong style="color:var(--color-success);">{{ rep.attribution.lastClick.revenueRon | number: '1.0-0' }} lei</strong>
-                      <span>{{ rep.attribution.lastClick.orders }} comenzi · {{ rep.attribution.lastClick.revenuePer1000SentRon | number: '1.0-0' }} lei / 1.000 emailuri</span>
-                    </div>
-                    <div class="kpi-card">
-                      <small>Comenzi după Deschidere (5 zile)</small>
-                      <strong>{{ rep.attribution.viewThroughOpen.revenueRon | number: '1.0-0' }} lei</strong>
-                      <span>{{ rep.attribution.viewThroughOpen.orders }} comenzi asistate</span>
-                    </div>
-                  </div>
+                  <button class="ui-button" [class.ui-button--primary]="!selected.dryRunAt" type="button" [disabled]="actionLoading || checking || !!problemCount" (click)="runDryRun()">
+                    {{ actionLoading ? 'Se verifică lista' : selected.dryRunAt ? 'Repetă proba' : 'Rulează proba' }}
+                  </button>
+                  @if (!checking && problemCount) {
+                    <p class="note is-bad">
+                      Proba e oprită: {{ problemCount === 1 ? 'e un lucru' : 'sunt ' + problemCount + ' lucruri' }} de rezolvat la Verificare.
+                    </p>
+                  }
                 </section>
 
-                @if (rep.hygiene; as hyg) {
-                  <section class="panel-box">
-                    <header class="section-title">
-                      <h2>4. Raport de Igienizare Automată a Bazei după Trimitere</h2>
-                      <p>Actualizările aplicate automat în baza MailPal pe baza răspunsurilor serverelor de email și ale clienților.</p>
-                    </header>
-                    <div class="kpi-grid">
-                      <div class="kpi-card">
-                        <small>🟢 Confirmați activi (Open / Click)</small>
-                        <strong style="color:var(--color-success);">{{ hyg.confirmedActiveCount | number }}</strong>
-                        <span>Păstrați în nucleul de reputație 80%</span>
-                      </div>
-                      <div class="kpi-card">
-                        <small>🔴 Curățați definitiv (Hard Bounce)</small>
-                        <strong style="color:var(--color-danger);">{{ hyg.cleanedHardBounceCount | number }}</strong>
-                        <span>Trecuți automat pe INVALID / do_not_send</span>
-                      </div>
-                      <div class="kpi-card">
-                        <small>🟠 Carantină Soft Bounce (1–3×)</small>
-                        <strong>{{ hyg.quarantinedSoftBounceCount | number }}</strong>
-                        <span>{{ hyg.repeatedSoftBounceBlockedCount }} blocați definitiv (3× căsuță plină)</span>
-                      </div>
-                      <div class="kpi-card">
-                        <small>⚪ Dezabonați magazin / Spam</small>
-                        <strong>{{ hyg.unsubscribedStoreCount }} / {{ hyg.complainedGlobalCount }}</strong>
-                        <span>Opriți instantaneu din trimiterile viitoare</span>
-                      </div>
-                      <div class="kpi-card">
-                        <small>🔧 Trimise la Recuperare Typo/Telefon</small>
-                        <strong>{{ hyg.recoveryCandidatesCount | number }}</strong>
-                        <span>Sugestii găsite în comenzile SuppliKit</span>
-                      </div>
+                <section>
+                  <h2>Trimiterea reală</h2>
+                  <p class="lead">
+                    Din această pagină nu se trimit încă emailuri reale.
+                    @if (opensByHour?.totalEvents) {
+                      Clienții magazinului deschid cel mai des emailurile în jurul orei {{ opensByHour!.recommendedHour }}:00.
+                    }
+                  </p>
+                </section>
+              } @else if (resultsReport; as report) {
+                <section>
+                  <h2 class="step-focus-heading" tabindex="-1">Rezultate</h2>
+                  <div class="ui-stats">
+                    <div>
+                      <span>Livrate</span><strong>{{ report.delivered | number }}</strong>
+                      <small>din {{ report.sent | number }} trimise</small>
                     </div>
+                    <div>
+                      <span>Au deschis</span><strong>{{ report.uniqueOpens / (report.delivered || 1) | percent: '1.1-1' }}</strong>
+                      <small>{{ report.uniqueOpens | number }} clienți</small>
+                    </div>
+                    <div>
+                      <span>Au dat click</span><strong>{{ report.uniqueClicks / (report.delivered || 1) | percent: '1.1-1' }}</strong>
+                      <small>{{ report.uniqueClicks | number }} clienți</small>
+                    </div>
+                    @if (report.attributionConfigured) {
+                      <div>
+                        <span>Vânzări după click</span><strong>{{ report.attribution.lastClick.revenueRon | number: '1.0-0' }} lei</strong>
+                        <small>{{ report.attribution.lastClick.orders | number }} comenzi în {{ report.attribution.windowDays }} zile, {{ report.attribution.lastClick.revenuePer1000SentRon | number: '1.0-0' }} lei la 1.000 de emailuri</small>
+                      </div>
+                    }
+                  </div>
+                  @if (report.attributionConfigured && report.attribution.viewThroughOpen.orders) {
+                    <p class="note">
+                      Încă {{ report.attribution.viewThroughOpen.orders | number }} comenzi ({{ report.attribution.viewThroughOpen.revenueRon | number: '1.0-0' }} lei) vin de la clienți care doar au deschis emailul. Nu le punem automat pe seama campaniei.
+                    </p>
+                  } @else if (!report.attributionConfigured) {
+                    <p class="note">Comenzile magazinului nu sunt legate, deci vânzările nu pot fi calculate.</p>
+                  }
+                </section>
+
+                @if (report.hygiene; as hygiene) {
+                  <section>
+                    <h2>Ce s-a schimbat în listă</h2>
+                    <dl class="changes">
+                      <div><dt>Adrese respinse, blocate definitiv</dt><dd>{{ hygiene.cleanedHardBounceCount | number }}</dd></div>
+                      <div><dt>Adrese cu probleme temporare, puse pe pauză</dt><dd>{{ hygiene.quarantinedSoftBounceCount | number }}</dd></div>
+                      <div><dt>Blocate după respingeri repetate</dt><dd>{{ hygiene.repeatedSoftBounceBlockedCount | number }}</dd></div>
+                      <div><dt>Dezabonați de la acest magazin</dt><dd>{{ hygiene.unsubscribedStoreCount | number }}</dd></div>
+                      <div><dt>Au reclamat emailul ca spam</dt><dd>{{ hygiene.complainedGlobalCount | number }}</dd></div>
+                      <div><dt>Adrese care par scrise greșit, trimise la recuperare</dt><dd>{{ hygiene.recoveryCandidatesCount | number }}</dd></div>
+                    </dl>
                   </section>
                 }
               }
 
-              <!-- 5. Sample Recipients Table -->
-              <section class="panel-box">
-                <header class="section-title">
-                  <h2> primii {{ recipients.length | number }} destinatari din cei {{ selected.snapshotCount | number }} confirmați</h2>
-                </header>
+              <details class="more">
+                <summary>Primii {{ recipients.length | number }} din {{ selected.snapshotCount | number }} destinatari</summary>
                 <div class="ui-table-wrap">
-                  <table class="ui-table">
+                  <table class="ui-table recipients">
                     <thead>
-                      <tr>
-                        <th>Email client</th>
-                        <th>Sursă</th>
-                        <th>Bază trimitere</th>
-                        <th class="is-number">Scor calitate</th>
-                        <th>Stare</th>
-                      </tr>
+                      <tr><th>Email</th><th>Acord de marketing</th><th class="is-number">Scor adresă</th><th>Stare</th></tr>
                     </thead>
                     <tbody>
                       @for (recipient of recipients; track recipient.id) {
                         <tr>
                           <td class="ui-table__primary">{{ recipient.recipientEmail }}</td>
-                          <td>{{ recipient.acquisitionSource || 'Comandă SuppliKit' }}</td>
                           <td>{{ statusLabel(recipient.marketingPermissionAtSnapshot || 'unknown') }}</td>
                           <td class="is-number">{{ recipient.qualityScore | number: '1.0-0' }}</td>
                           <td>
-                            <span
-                              class="ui-badge"
-                              [ngClass]="recipient.status === 'suppressed' || recipient.status === 'bounced' ? 'ui-badge--danger' : recipient.status === 'simulated' || recipient.status === 'delivered' ? 'ui-badge--success' : 'ui-badge--muted'"
-                            >
-                              {{ statusLabel(recipient.status) }}
-                            </span>
+                            {{ statusLabel(recipient.status) }}
+                            @if (recipient.currentSuppressionReason) {
+                              <div class="ui-table__muted">{{ recipient.currentSuppressionReason }}</div>
+                            }
                           </td>
                         </tr>
                       } @empty {
-                        <tr><td colspan="5" class="ui-table__muted">Niciun destinatar afișat.</td></tr>
+                        <tr><td colspan="4" class="ui-table__muted">Lista nu a putut fi afișată.</td></tr>
                       }
                     </tbody>
                   </table>
                 </div>
-              </section>
+              </details>
             }
           }
         }
 
         <footer class="next">
           @if (step !== 'audience') {
-            <button
-              class="ui-button"
-              type="button"
-              (click)="goTo(step === 'launch' ? 'check' : step === 'check' ? 'content' : 'audience')"
-            >
-              ← Pasul anterior
-            </button>
+            <button class="ui-button" type="button" (click)="goTo(steps[steps.indexOf(step) - 1])">Înapoi</button>
           }
-          @if (step !== 'launch') {
-            <button
-              class="ui-button ui-button--primary"
-              type="button"
-              (click)="goTo(step === 'audience' ? 'content' : step === 'content' ? 'check' : 'launch')"
-            >
-              Continuă la {{ step === 'audience' ? '2. Ce trimitem?' : step === 'content' ? '3. Verificare' : '4. Lansare & Rezultate' }} →
+          @if (step !== 'launch' && (step !== 'check' || locked)) {
+            @let following = steps[steps.indexOf(step) + 1];
+            <button class="ui-button ui-button--primary" type="button" (click)="goTo(following)">
+              Continuă la {{ stepTitles[following].toLowerCase() }}
             </button>
           }
         </footer>
       </div>
 
-      <!-- STICKY RIGHT-HAND SUMMARY -->
       <aside class="summary" aria-label="Rezumatul campaniei">
-        <div [class.is-updating]="previewLoading">
-          @if (recipientCount === null) {
-            <strong class="summary__count" style="color:var(--color-muted);font-size:1.3rem;">
-              {{ previewError ? 'Eroare numărare' : 'Se numără...' }}
-            </strong>
-          } @else {
+        <div [class.is-updating]="previewLoading" aria-live="polite">
+          @if (recipientCount !== null) {
             <strong class="summary__count">{{ recipientCount | number }}</strong>
-            <span>{{ locked ? 'destinatari confirmați pe listă' : 'clienți verificați vor primi emailul' }}</span>
+            <span>{{ locked ? 'destinatari confirmați' : 'primesc emailul' }}</span>
             <div class="summary__bar" aria-hidden="true">
               @if (recipientCount) {
                 <i [style.flex-grow]="recipientCount" style="background: var(--fill-safe)"></i>
@@ -1000,246 +686,173 @@
                 <i [style.flex-grow]="exit.count" [style.background]="exit.fill"></i>
               }
             </div>
-            <ul>
-              @for (exit of exits; track exit.label) {
-                <li>
-                  <i [style.background]="exit.fill"></i>{{ exit.label }}
-                  <b>{{ exit.count | number }}</b>
-                </li>
-              }
-            </ul>
+            @if (step !== 'audience') {
+              <ul>
+                @for (exit of exits; track exit.label) {
+                  <li><i [style.background]="exit.fill"></i>{{ exit.label }}<b>{{ exit.count | number }}</b></li>
+                }
+              </ul>
+            }
+          } @else if (needsSegment) {
+            <strong class="summary__wait">Alege un segment</strong>
+            <span>ca să vezi câți primesc emailul</span>
+          } @else if (previewError) {
+            <strong class="summary__wait is-bad">Nu s-au putut număra</strong>
+            <p>{{ previewError }}</p>
+            <button class="ui-button ui-button--sm" type="button" (click)="countAudience()">Numără din nou</button>
+          } @else {
+            <strong class="summary__wait">Se numără</strong>
           }
         </div>
-
-        <div class="summary__mail">
-          <span style="display:block;margin-bottom:3px;">Previzualizare Subiect în Inbox:</span>
-          <b>{{ content?.renderedSubject || selected.templateVersion.subject || '(Fără subiect)' }}</b>
-          <p>{{ content?.renderedPreheader || selected.templateVersion.preheader || '(Fără text gri)' }}</p>
-        </div>
-
         <dl>
-          <div>
-            <dt>Magazin</dt>
-            <dd>{{ storeName(filter.domainId || selected.domainId, selected.shopDomain) }}</dd>
-          </div>
-          <div>
-            <dt>Expeditor</dt>
-            <dd>{{ storeKit(filter.domainId || selected.domainId).senderEmail }}</dd>
-          </div>
-          <div>
-            <dt>Șablon</dt>
-            <dd>{{ selected.template.name }} (v{{ selected.templateVersion.version }})</dd>
-          </div>
-          <div>
-            <dt>Listă destinatari</dt>
-            <dd>{{ locked ? '🔒 Confirmată' : 'În editare' }}</dd>
-          </div>
-          <div>
-            <dt>Verificări</dt>
-            <dd [class.is-bad]="!checking && problemCount">
-              {{ checking ? 'Se verifică...' : problemCount ? problemCount + ' de rezolvat' : '✓ Totul OK' }}
-            </dd>
-          </div>
+          <div><dt>De la</dt><dd>{{ storeName(filter.domainId || selected.domainId, selected.shopDomain) }}</dd></div>
+          <div><dt>Subiect</dt><dd>{{ content?.renderedSubject || selected.templateVersion.subject || 'Fără subiect' }}</dd></div>
+          <div><dt>Text lângă subiect</dt><dd>{{ content?.renderedPreheader || selected.templateVersion.preheader || 'Lipsește' }}</dd></div>
+          <div><dt>Șablon</dt><dd>{{ selected.template.name }}</dd></div>
         </dl>
       </aside>
     </div>
   }
 </section>
 
-<!-- ==================== DIALOG 1: CREATE CAMPAIGN ==================== -->
-<dialog #createDialog class="camp-dialog" [attr.closedby]="'any'" aria-labelledby="create-camp-title">
-  <h2 id="create-camp-title">Creează o campanie nouă</h2>
-  <p style="font-size:0.82rem;color:var(--color-muted);">
-    Alege magazinul și șablonul publicat. În pasul următor vei alege exact batch-ul sau clienții cărora le trimiți.
-  </p>
-
-  <form (ngSubmit)="createCampaign()" style="display:grid;gap:0.85rem;">
-    <div class="ui-field">
-      <label class="ui-label" for="new-camp-store">1. Magazinul campaniei</label>
-      <select
-        id="new-camp-store"
-        class="ui-select"
-        name="newCampaignDomainId"
-        [ngModel]="newCampaignDomainId"
-        (ngModelChange)="onNewCampaignStoreChange(+$event)"
-      >
-        @for (kit of brandKits; track kit.domainId) {
-          <option [value]="kit.domainId">{{ kit.shopName }} ({{ kit.shopDomain }})</option>
-        }
-      </select>
+<!-- ============ Shared pieces ============ -->
+<ng-template #usage let-segment>
+  @let trace = segmentTrace(segment.id);
+  @if (trace?.campaignsCount) {
+    <a class="ui-link" [routerLink]="[]" [queryParams]="{ campaign: trace!.lastCampaignId }">{{ trace!.lastCampaignName }}</a>
+    <div class="ui-table__muted">
+      {{ trace!.lastUsedAt | date: 'd MMM' }}{{ trace!.campaignsCount > 1 ? ', în total ' + trace!.campaignsCount + ' campanii' : '' }}
     </div>
+  } @else {
+    <span class="ui-table__muted">Nefolosit</span>
+  }
+  @if (segment.isLocked && trace?.cleanedPostSendMembers) {
+    <div class="ui-table__muted">{{ trace!.cleanedPostSendMembers | number }} nu mai pot primi emailuri</div>
+  }
+</ng-template>
 
-    <div class="ui-field">
-      <label class="ui-label" for="new-camp-tpl">2. Șablonul de email publicat</label>
-      <select
-        id="new-camp-tpl"
-        class="ui-select"
-        name="newCampaignTemplateId"
-        [ngModel]="newCampaignTemplateId"
-        (ngModelChange)="newCampaignTemplateId = +$event"
-      >
-        @for (tpl of templatesForNewCampaign; track tpl.id) {
-          <option [value]="tpl.id">{{ tpl.name }} (v{{ tpl.currentVersion }})</option>
-        }
-      </select>
+<ng-template #picker let-exclude="exclude">
+  <div class="picker">
+    <div class="picker__top">
+      <input class="ui-input" type="search" placeholder="Caută un segment" aria-label="Caută un segment" [(ngModel)]="segmentSearch" />
+      <button class="ui-button" type="button" (click)="openSegment()">Segment nou</button>
     </div>
+    <ul>
+      @for (group of pickerGroups; track group.segment.id) {
+        @let isOpen = openGroups.has(+group.segment.id);
+        <li>
+          <ng-container *ngTemplateOutlet="pick; context: { segment: group.segment, exclude }" />
+          @if (group.batches.length) {
+            <button class="lots" type="button" [attr.aria-expanded]="isOpen" (click)="toggleGroup(group)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg>
+              {{ group.batches.length }} {{ group.batches.length === 1 ? 'lot' : 'loturi' }}
+            </button>
+            @if (isOpen) {
+              <ul>
+                @for (batch of group.batches; track batch.id) {
+                  <li><ng-container *ngTemplateOutlet="pick; context: { segment: batch, exclude }" /></li>
+                }
+              </ul>
+            }
+          }
+        </li>
+      } @empty {
+        <li class="picker__empty">{{ segmentSearch ? 'Niciun segment cu acest nume.' : 'Magazinul nu are încă segmente.' }}</li>
+      }
+    </ul>
+  </div>
+</ng-template>
 
-    <div class="ui-field">
-      <label class="ui-label" for="new-camp-name">3. Nume intern campanie (pentru evidența ta)</label>
-      <input
-        id="new-camp-name"
-        class="ui-input"
-        type="text"
-        name="newCampaignName"
-        maxlength="180"
-        required
-        [(ngModel)]="newCampaignName"
-        placeholder="Ex: Warm-Up Lenjerii Finet — Batch #01 (500 clienți)"
-      />
-    </div>
+<ng-template #pick let-segment="segment" let-exclude="exclude">
+  <label>
+    <input
+      type="checkbox"
+      [checked]="exclude ? isSegmentExcluded(segment.id) : isSegmentIncluded(segment.id)"
+      (change)="exclude ? toggleExcludeSegment(segment) : toggleIncludeSegment(segment)"
+    />
+    <span>
+      <b>{{ batchName(segment) }}</b>
+      <small>{{ segmentTrace(segment.id)?.campaignsCount ? 'Folosit în ' + segmentTrace(segment.id)!.lastCampaignName : segment.sourceType === 'split' ? 'Nefolosit' : segmentSentence(segment) }}</small>
+    </span>
+    <em>{{ segment.cachedCount | number }}</em>
+  </label>
+</ng-template>
 
-    @if (preselectedSegmentId) {
-      <div class="ui-notice" style="font-size:0.8rem;">
-        Batch-ul selectat va fi atașat automat la Pasul 1.
-      </div>
+<dialog #createDialog aria-labelledby="create-title">
+  <form (ngSubmit)="createCampaign()">
+    <h2 id="create-title">Campanie nouă</h2>
+    @if (preselectedSegment; as segment) {
+      <p>Pleacă la {{ segmentFullName(segment) }}, {{ segment.cachedCount | number }} contacte.</p>
     }
-
-    <div class="ui-actions" style="display:flex;justify-content:flex-end;gap:8px;">
-      <button class="ui-button" type="button" (click)="closeCreate()">Anulează</button>
-      <button
-        class="ui-button ui-button--primary"
-        type="submit"
-        [disabled]="!newCampaignName.trim() || !newCampaignTemplateId || actionLoading"
-      >
-        {{ actionLoading ? 'Se creează...' : 'Creează și deschide Pasul 1 →' }}
-      </button>
+    <div class="ui-field">
+      <label class="ui-label" for="new-camp-name">Nume, doar pentru tine</label>
+      <input id="new-camp-name" class="ui-input" name="newCampaignName" maxlength="180" autocomplete="off" required placeholder="De exemplu: Damasc, lichidare de iarnă" [(ngModel)]="newCampaignName" />
     </div>
+    <div class="ui-field">
+      <label class="ui-label" for="new-camp-store">Magazin</label>
+      <select id="new-camp-store" class="ui-select" name="newCampaignDomainId" [disabled]="!!preselectedSegment?.domainId" [ngModel]="newCampaignDomainId" (ngModelChange)="onNewCampaignStoreChange($event)">
+        @for (kit of brandKits; track kit.domainId) {
+          <option [ngValue]="+kit.domainId">{{ kit.shopName }}</option>
+        }
+      </select>
+    </div>
+    @if (templatesOfStore(newCampaignDomainId).length) {
+      <div class="ui-field">
+        <label class="ui-label" for="new-camp-template">Șablon publicat</label>
+        <select id="new-camp-template" class="ui-select" name="newCampaignTemplateId" [(ngModel)]="newCampaignTemplateId">
+          @for (item of templatesOfStore(newCampaignDomainId); track item.id) {
+            <option [ngValue]="+item.id">{{ item.name }}</option>
+          }
+        </select>
+      </div>
+    } @else {
+      <p class="ui-notice ui-notice--warning">
+        Magazinul nu are încă un șablon publicat. <a class="ui-link" routerLink="/marketing/templates">Deschide șabloanele</a>
+      </p>
+    }
+    @if (dialogError) {
+      <p class="ui-notice ui-notice--error" role="alert">{{ dialogError }}</p>
+    }
+    <footer>
+      <button class="ui-button" type="button" (click)="closeCreate()">Renunță</button>
+      <button class="ui-button ui-button--primary" type="submit" [disabled]="!newCampaignName.trim() || !newCampaignTemplateId || actionLoading">
+        {{ actionLoading ? 'Se creează' : 'Creează campania' }}
+      </button>
+    </footer>
   </form>
 </dialog>
 
-<!-- ==================== DIALOG 2: SPLIT SEGMENT INTO FIXED BATCHES ==================== -->
-<dialog #splitDialog class="camp-dialog" [attr.closedby]="'any'" aria-labelledby="split-seg-title">
-  <h2 id="split-seg-title">✂ Împarte în Batch-uri fixe (fără suprapunere)</h2>
-  @if (splitTargetSegment; as seg) {
-    <p style="font-size:0.82rem;color:var(--color-muted);">
-      Segment sursă: <b>{{ seg.name }}</b> ({{ seg.cachedCount | number }} contacte).
-      Fiecare batch va conține doar adrese <code>safe_to_send</code> ne-dezabonate, ordonate de la cei mai recenți clienți spre cei mai vechi, înghețate pentru trasabilitate 100%.
-    </p>
-
-    <div class="ui-field">
-      <span class="ui-label">Câte contacte să aibă fiecare Batch?</span>
-      <div class="pill-group" style="margin-top:4px;">
-        <button type="button" class="pill-btn" [class.is-active]="splitBatchSize === 250" (click)="splitBatchSize = 250">250 / batch</button>
-        <button type="button" class="pill-btn" [class.is-active]="splitBatchSize === 500" (click)="splitBatchSize = 500">500 / batch (Warm-Up)</button>
-        <button type="button" class="pill-btn" [class.is-active]="splitBatchSize === 1000" (click)="splitBatchSize = 1000">1.000 / batch</button>
-        <button type="button" class="pill-btn" [class.is-active]="splitBatchSize === 2500" (click)="splitBatchSize = 2500">2.500 / batch</button>
+<dialog #splitDialog aria-labelledby="split-title">
+  @if (splitTargetSegment; as segment) {
+    <form (ngSubmit)="confirmSplitBatches()">
+      <h2 id="split-title">Împarte în loturi</h2>
+      <p>
+        „{{ segment.name }}” are {{ segment.cachedCount | number }} contacte. Loturile nu se suprapun, rămân fixe și conțin doar adrese sigure. Primul lot îi are pe cei mai activi.
+      </p>
+      <div class="filters">
+        <div class="ui-field">
+          <label class="ui-label" for="split-size">Contacte într-un lot</label>
+          <input id="split-size" class="ui-input" type="number" name="size" min="25" max="10000" required [(ngModel)]="splitBatchSize" />
+        </div>
+        <div class="ui-field">
+          <label class="ui-label" for="split-max">Cel mult câte loturi</label>
+          <input id="split-max" class="ui-input" type="number" name="max" min="1" max="60" required [(ngModel)]="splitMaxBatches" />
+        </div>
       </div>
-    </div>
-
-    <div class="ui-field">
-      <label class="ui-label" for="split-max">Număr maxim de batch-uri generate acum (1–60)</label>
-      <input id="split-max" class="ui-input" type="number" min="1" max="60" [(ngModel)]="splitMaxBatches" />
-    </div>
-
-    <div class="ui-field">
-      <label class="ui-label" for="split-prefix">Prefix nume batch-uri</label>
-      <input id="split-prefix" class="ui-input" type="text" maxlength="130" [(ngModel)]="splitNamePrefix" />
-    </div>
-
-    <div style="display:flex;justify-content:flex-end;gap:8px;">
-      <button class="ui-button" type="button" (click)="closeSplitModal()">Anulează</button>
-      <button class="ui-button ui-button--primary" type="button" (click)="confirmSplitBatches()" [disabled]="splitting">
-        {{ splitting ? 'Se generează batch-urile...' : 'Generează Batch-urile înghețate' }}
-      </button>
-    </div>
-  }
-</dialog>
-
-<!-- ==================== DIALOG 3: NEW SEGMENT / IMPORT ZEROBOUNCE CSV ==================== -->
-<dialog #segmentDialog class="camp-dialog" [attr.closedby]="'any'" aria-labelledby="new-seg-title">
-  <h2 id="new-seg-title">Segment nou sau Import listă validată (ZeroBounce)</h2>
-
-  <div class="pill-group">
-    <button
-      type="button"
-      class="pill-btn"
-      [class.is-active]="newSegMode === 'manual_upload'"
-      (click)="newSegMode = 'manual_upload'"
-    >
-      📋 Import CSV / Listă emailuri (ex: ZeroBounce)
-    </button>
-    <button
-      type="button"
-      class="pill-btn"
-      [class.is-active]="newSegMode === 'rules'"
-      (click)="newSegMode = 'rules'"
-    >
-      ⚡ Segment dinamic după comenzi
-    </button>
-  </div>
-
-  <div class="ui-field">
-    <label class="ui-label" for="nseg-store">Magazin asociat</label>
-    <select id="nseg-store" class="ui-select" [ngModel]="newSegDomainId" (ngModelChange)="newSegDomainId = +$event">
-      @for (kit of brandKits; track kit.domainId) {
-        <option [value]="kit.domainId">{{ kit.shopName }}</option>
+      @if (splitBatchSize * splitMaxBatches < segment.cachedCount) {
+        <p>Intră cel mult {{ splitBatchSize * splitMaxBatches | number }} contacte. Restul rămân doar în segmentul mare.</p>
       }
-    </select>
-  </div>
-
-  <div class="ui-field">
-    <label class="ui-label" for="nseg-name">Nume segment / lot</label>
-    <input
-      id="nseg-name"
-      class="ui-input"
-      type="text"
-      maxlength="180"
-      [(ngModel)]="newSegName"
-      placeholder="Ex: ZeroBounce Valid Lot #01 — Fabrica de Așternuturi"
-    />
-  </div>
-
-  @if (newSegMode === 'manual_upload') {
-    <div class="ui-field">
-      <label class="ui-button" style="cursor:pointer;display:inline-flex;">
-        📂 Încarcă fișier CSV / TXT cu adrese
-        <input type="file" accept=".csv,.txt" hidden (change)="onCsvFilePicked($event)" />
-      </label>
-    </div>
-    <div class="ui-field">
-      <label class="ui-label" for="nseg-emails">
-        Adrese de email ({{ parsedUploadEmailsCount | number }} detectate — după salvare îl poți împărți în micro-batch-uri de 50/100/500)
-      </label>
-      <textarea
-        id="nseg-emails"
-        class="ui-input"
-        rows="5"
-        [(ngModel)]="newSegEmailsText"
-        placeholder="client1@gmail.com&#10;client2@yahoo.com"
-      ></textarea>
-    </div>
-  } @else {
-    <div class="filters">
-      <div class="ui-field">
-        <label class="ui-label" for="nseg-days">Au comandat în ultimele (zile)</label>
-        <input id="nseg-days" class="ui-input" type="number" min="1" max="3650" [(ngModel)]="newSegOrderedWithinDays" />
-      </div>
-      <div class="ui-field">
-        <label class="ui-label" for="nseg-orders">Minim comenzi</label>
-        <input id="nseg-orders" class="ui-input" type="number" min="1" max="100" [(ngModel)]="newSegMinOrders" />
-      </div>
-    </div>
+      @if (dialogError) {
+        <p class="ui-notice ui-notice--error" role="alert">{{ dialogError }}</p>
+      }
+      <footer>
+        <button class="ui-button" type="button" (click)="closeSplitModal()">Renunță</button>
+        <button class="ui-button ui-button--primary" type="submit" [disabled]="splitting || splitBatchSize < 25 || splitBatchSize > 10000 || splitMaxBatches < 1 || splitMaxBatches > 60">
+          {{ splitting ? 'Se împarte' : 'Creează loturile' }}
+        </button>
+      </footer>
+    </form>
   }
-
-  <div style="display:flex;justify-content:flex-end;gap:8px;">
-    <button class="ui-button" type="button" (click)="closeNewSegmentModal()">Anulează</button>
-    <button
-      class="ui-button ui-button--primary"
-      type="button"
-      (click)="saveNewSegment()"
-      [disabled]="!newSegName.trim() || creatingSegment"
-    >
-      {{ creatingSegment ? 'Se salvează...' : 'Salvează segmentul' }}
-    </button>
-  </div>
 </dialog>
+
+<app-segment-builder [stores]="brandKits" (saved)="onSegmentSaved($event)" />

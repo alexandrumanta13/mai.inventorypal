@@ -1,0 +1,243 @@
+@let c = colors;
+<div class="sheet" lang="ro" [class.is-mobile]="mobile" [class.is-editable]="editable" [style.--heading-font]="c.headingFont">
+  @for (block of doc.blocks; track block.id; let i = $index) {
+    <div
+      class="block"
+      [id]="editable ? 'canvas-' + block.id : null"
+      [class.is-selected]="editable && selectedId === block.id"
+      (click)="selectBlock.emit(block.id)"
+      (focusin)="editable && selectedId !== block.id && selectBlock.emit(block.id)"
+    >
+      @if (editable && selectedId === block.id) {
+        <div class="tools" role="toolbar" [attr.aria-label]="blockLabel(block)">
+          <span>{{ blockLabel(block) }}</span>
+          @if (!isFixed(block)) {
+            <button type="button" (click)="run(i, 'up', $event)" [disabled]="i <= 1" aria-label="Mută mai sus" title="Mută mai sus">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
+            </button>
+            <button type="button" (click)="run(i, 'down', $event)" [disabled]="i >= doc.blocks.length - 2" aria-label="Mută mai jos" title="Mută mai jos">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg>
+            </button>
+            <button type="button" (click)="run(i, 'duplicate', $event)" aria-label="Fă o copie" title="Fă o copie">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h11v11H9zM5 15H4V4h11v1" /></svg>
+            </button>
+            <button type="button" (click)="run(i, 'remove', $event)" aria-label="Șterge blocul" title="Șterge blocul">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" /></svg>
+            </button>
+          }
+        </div>
+      }
+
+      @switch (block.type) {
+        @case ('header') {
+          @if (block.showAnnouncement && block.announcementText) {
+            <div class="announce" [style.background]="c.primary" [style.color]="c.onPrimary">
+              <span [appEditable]="block.announcementText" [display]="sample" [editable]="editable" label="Anunț" (valueChange)="set(block, 'announcementText', $event)"></span>
+            </div>
+          }
+          <div class="logo">
+            <img [src]="block.logoUrl || kit.logoUrl" [alt]="block.logoAlt || kit.shopName" [style.width.px]="block.logoWidthPx || 180" />
+          </div>
+        }
+
+        @case ('hero') {
+          @let s = c[block.surface || 'white'];
+          <div class="hero" [style.background]="s.bg" [style.color]="s.text" [style.text-align]="block.align" [class.is-below]="block.imagePosition === 'bottom'">
+            @if (block.imageUrl) {
+              <img class="hero__img" [src]="block.imageUrl" [alt]="block.imageAlt" />
+            } @else if (editable) {
+              <button class="slot" type="button" (click)="pickImage.emit(block.id); $event.stopPropagation()">Adaugă o fotografie</button>
+            }
+            <div class="hero__copy">
+              @if (block.eyebrow) {
+                <div class="hero__over" [style.color]="s.highlight" [appEditable]="block.eyebrow" [display]="sample" [editable]="editable" label="Text deasupra titlului" (valueChange)="set(block, 'eyebrow', $event)"></div>
+              }
+              @if (block.headline || editable) {
+                <div class="hero__title" [appEditable]="block.headline" [display]="sample" [editable]="editable" label="Titlu" (valueChange)="set(block, 'headline', $event)"></div>
+              }
+              @if (block.subheadline || editable) {
+                <div class="hero__text" [style.color]="s.muted" [appEditable]="block.subheadline" [display]="sample" [editable]="editable" [multiline]="true" label="Text sub titlu" (valueChange)="set(block, 'subheadline', $event)"></div>
+              }
+              @if (block.ctaLabel) {
+                <span class="btn" [style.background]="s.buttonBg" [style.color]="s.buttonText" [appEditable]="block.ctaLabel" [display]="sample" [editable]="editable" label="Text buton" (valueChange)="set(block, 'ctaLabel', $event)"></span>
+              }
+            </div>
+          </div>
+        }
+
+        @case ('text') {
+          @let s = c[block.surface || 'white'];
+          <div
+            class="text"
+            [style.background]="s.bg"
+            [style.color]="s.text"
+            [style.text-align]="block.align"
+            [class.has-photo]="block.imageUrl || (editable && block.imageSide)"
+            [class.is-right]="block.imageSide === 'right'"
+          >
+            @if (block.imageUrl) {
+              <img class="text__img" [src]="block.imageUrl" [alt]="block.imageAlt || ''" />
+            } @else if (editable && block.imageSide) {
+              <button class="slot" type="button" (click)="pickImage.emit(block.id); $event.stopPropagation()">Adaugă o fotografie</button>
+            }
+            <div class="text__copy">
+            @if (block.heading || (editable && selectedId === block.id)) {
+              <div class="h2" [appEditable]="block.heading" [display]="sample" [editable]="editable" label="Titlu" (valueChange)="set(block, 'heading', $event)"></div>
+            }
+            @if (block.body || editable) {
+              <div class="text__body" [appEditable]="block.body" [display]="sample" [editable]="editable" [multiline]="true" label="Text" (valueChange)="set(block, 'body', $event)"></div>
+            }
+            @if (block.ctaLabel) {
+              <span class="btn" [style.background]="s.buttonBg" [style.color]="s.buttonText" [appEditable]="block.ctaLabel" [display]="sample" [editable]="editable" label="Text buton" (valueChange)="set(block, 'ctaLabel', $event)"></span>
+            }
+            </div>
+          </div>
+        }
+
+        @case ('products') {
+          @if (block.items.length || editable) {
+            <div class="products" [style.color]="c.white.text">
+              @if (block.sectionTitle || (editable && selectedId === block.id)) {
+                <div class="h2" [appEditable]="block.sectionTitle" [display]="sample" [editable]="editable" label="Titlu" (valueChange)="set(block, 'sectionTitle', $event)"></div>
+              }
+              @if (block.sectionSubtitle) {
+                <div class="products__sub" [style.color]="c.white.muted" [appEditable]="block.sectionSubtitle" [display]="sample" [editable]="editable" label="Text sub titlu" (valueChange)="set(block, 'sectionSubtitle', $event)"></div>
+              }
+              @if (!block.items.length) {
+                <button class="slot" type="button" (click)="pickProducts.emit(block.id); $event.stopPropagation()">Alege produse</button>
+              } @else {
+                <div class="grid" [attr.data-cols]="block.columns">
+                  @for (p of block.items; track p.sku) {
+                    <div class="card">
+                      @if (p.imageUrl) {
+                        <img [src]="p.imageUrl" [alt]="p.title" loading="lazy" />
+                      }
+                      @if (editable && stockOf(p.sku) === 0) {
+                        <div class="card__out">Nu mai este în stoc</div>
+                      }
+                      @if (p.customBadge || (block.showDiscountBadge && reduced(p) && p.discountPercent >= 5)) {
+                        <div class="card__pills">
+                          @if (p.customBadge) {
+                            <span [style.background]="c.primary" [style.color]="c.onPrimary">{{ p.customBadge }}</span>
+                          }
+                          @if (block.showDiscountBadge && reduced(p) && p.discountPercent >= 5) {
+                            <span class="is-sale" [style.color]="saleColor">-{{ p.discountPercent | number: '1.0-0' }}%</span>
+                          }
+                        </div>
+                      }
+                      <div class="card__title" [appEditable]="p.title" [editable]="editable" label="Nume produs" (valueChange)="set(p, 'title', $event)"></div>
+                      <div class="card__price">
+                        @if (reduced(p)) {
+                          <s [style.color]="c.white.muted">{{ price(p.regularPrice) }}</s>
+                          <b [style.color]="saleColor">{{ price(p.salePrice || 0) }}</b>
+                        } @else {
+                          <b [style.color]="c.primaryText">{{ price(p.regularPrice) }}</b>
+                        }
+                      </div>
+                      <span class="btn" [style.background]="c.white.buttonBg" [style.color]="c.white.buttonText">{{ p.ctaLabel || block.ctaLabel || 'Vezi produsul' }}</span>
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          }
+        }
+
+        @case ('urgency') {
+          @let brand = block.tone === 'brand';
+          <div class="notice" [style.background]="brand ? c.primary : warm.bg" [style.color]="brand ? c.onPrimary : warm.text" [style.border-color]="brand ? c.primary : warm.border">
+            @if (block.badge) {
+              <div class="notice__over" [appEditable]="block.badge" [display]="sample" [editable]="editable" label="Text scurt deasupra" (valueChange)="set(block, 'badge', $event)"></div>
+            }
+            @if (block.headline || editable) {
+              <div class="notice__main" [appEditable]="block.headline" [display]="sample" [editable]="editable" label="Mesaj" (valueChange)="set(block, 'headline', $event)"></div>
+            }
+            @if (block.subtext) {
+              <div class="notice__sub" [appEditable]="block.subtext" [display]="sample" [editable]="editable" label="Detalii" (valueChange)="set(block, 'subtext', $event)"></div>
+            }
+          </div>
+        }
+
+        @case ('categories') {
+          <div class="products" [style.color]="c.white.text">
+            @if (block.sectionTitle || (editable && selectedId === block.id)) {
+              <div class="h2" [appEditable]="block.sectionTitle" [display]="sample" [editable]="editable" label="Titlu" (valueChange)="set(block, 'sectionTitle', $event)"></div>
+            }
+            <div class="grid" data-cols="2">
+              @for (tile of block.items; track $index) {
+                @if (tile.label || editable) {
+                  <div class="tile" [style.background]="c.canvas" [style.color]="c.soft.text">
+                    <div class="tile__name" [appEditable]="tile.label" [editable]="editable" label="Categorie" (valueChange)="set(tile, 'label', $event)"></div>
+                    @if (tile.subtitle) {
+                      <div class="tile__sub" [style.color]="c.soft.muted" [appEditable]="tile.subtitle" [editable]="editable" label="Descriere" (valueChange)="set(tile, 'subtitle', $event)"></div>
+                    }
+                  </div>
+                }
+              }
+            </div>
+          </div>
+        }
+
+        @case ('coupon') {
+          <div class="coupon" [style.background]="c.canvas" [style.color]="c.soft.text">
+            @if (block.headline || editable) {
+              <div class="h2" [appEditable]="block.headline" [display]="sample" [editable]="editable" label="Titlu" (valueChange)="set(block, 'headline', $event)"></div>
+            }
+            <div class="coupon__code" [style.border-color]="c.primary" [style.color]="c.primaryText" [appEditable]="block.code || (editable ? '' : '[completează: codul]')" [editable]="editable" label="Codul din magazin" (valueChange)="set(block, 'code', $event)"></div>
+            @if (block.details || editable) {
+              <div class="coupon__details" [appEditable]="block.details" [display]="sample" [editable]="editable" [multiline]="true" label="Cum și până când se folosește" (valueChange)="set(block, 'details', $event)"></div>
+            }
+            @if (block.ctaLabel) {
+              <span class="btn" [style.background]="c.soft.buttonBg" [style.color]="c.soft.buttonText" [appEditable]="block.ctaLabel" [editable]="editable" label="Text buton" (valueChange)="set(block, 'ctaLabel', $event)"></span>
+            }
+          </div>
+        }
+
+        @case ('benefits') {
+          <div class="benefits" [style.background]="c.canvas" [style.color]="c.soft.text">
+            @for (b of block.items; track $index) {
+              <div>
+                <strong [appEditable]="b.title" [editable]="editable" label="Avantaj" (valueChange)="set(b, 'title', $event)"></strong>
+                <span [style.color]="c.soft.muted" [appEditable]="b.subtitle" [editable]="editable" label="Detaliu" (valueChange)="set(b, 'subtitle', $event)"></span>
+              </div>
+            }
+          </div>
+        }
+
+        @case ('spacer') {
+          <div class="spacer" [style.height.px]="block.heightPx">
+            @if (block.showDivider) {
+              <hr />
+            }
+          </div>
+        }
+
+        @case ('footer') {
+          <div class="footer" [style.background]="c.canvas" [style.color]="c.soft.muted">
+            <strong [style.color]="c.soft.text">{{ kit.shopName }}</strong>
+            @if (block.tagline) {
+              <div [appEditable]="block.tagline" [display]="sample" [editable]="editable" label="Descriere magazin" (valueChange)="set(block, 'tagline', $event)"></div>
+            }
+            @if (block.contactLine) {
+              <div [appEditable]="block.contactLine" [display]="sample" [editable]="editable" [multiline]="true" label="Contact" (valueChange)="set(block, 'contactLine', $event)"></div>
+            }
+            @if (block.legalNote) {
+              <div [appEditable]="block.legalNote" [display]="sample" [editable]="editable" [multiline]="true" label="De ce primește emailul" (valueChange)="set(block, 'legalNote', $event)"></div>
+            }
+            <div class="footer__links" [style.color]="c.soft.text">
+              <u>Intră în magazin</u>
+              <u>{{ block.unsubscribeLabel || 'Dezabonare' }}</u>
+            </div>
+          </div>
+        }
+      }
+
+      @if (editable && selectedId === block.id && block.type !== 'footer') {
+        <button class="add" type="button" (click)="run(i, 'add', $event)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          Adaugă aici
+        </button>
+      }
+    </div>
+  }
+</div>

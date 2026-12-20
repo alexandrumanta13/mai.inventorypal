@@ -77,9 +77,19 @@ export interface UpdateMarketingTemplate {
   description?: string;
   subject?: string;
   preheader?: string;
-  builderProject?: Record<string, unknown>;
+  /** null turns the template into code only. */
+  builderProject?: Record<string, unknown> | null;
   mjmlSource?: string;
   variablesSchema?: Record<string, unknown>;
+}
+
+export interface CreateMarketingTemplate {
+  name: string;
+  domainId: number;
+  subject: string;
+  preheader: string;
+  builderProject: Record<string, unknown>;
+  mjmlSource: string;
 }
 
 export interface MarketingAsset {
@@ -202,8 +212,8 @@ export class MarketingTemplatesService {
     return this.http.get<MarketingTemplate>(`/api/marketing/templates/${id}`);
   }
 
-  create(name: string, domainId = 1): Observable<MarketingTemplate> {
-    return this.http.post<MarketingTemplate>('/api/marketing/templates', { name, domainId });
+  create(payload: CreateMarketingTemplate): Observable<MarketingTemplate> {
+    return this.http.post<MarketingTemplate>('/api/marketing/templates', payload);
   }
 
   update(id: number, payload: UpdateMarketingTemplate): Observable<MarketingTemplate> {

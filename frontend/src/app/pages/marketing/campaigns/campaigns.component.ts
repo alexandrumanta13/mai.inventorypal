@@ -1,7 +1,9 @@
-import { CommonModule } from '@angular/common';
+import { CommonModule, registerLocaleData } from '@angular/common';
+import localeRo from '@angular/common/locales/ro';
 import {
   Component,
   ElementRef,
+  LOCALE_ID,
   OnDestroy,
   OnInit,
   ViewChild,
@@ -32,6 +34,25 @@ import {
 } from '../../../services/marketing-templates.service';
 import { DEFAULT_BRAND_KITS } from '../template-editor/studio-compiler.model';
 import { AudienceExit, AudienceFlowComponent } from './audience-flow.component';
+import { SegmentBuilderComponent } from './segment-builder.component';
+import { segmentSentence } from './segment-conditions';
+
+registerLocaleData(localeRo);
+
+const MAX_RECIPIENTS = 10000;
+
+/** The API answers in English; these are the same findings in the language of the page. */
+const ISSUE_TEXT: Record<string, string> = {
+  subject_required: 'Emailul nu are subiect.',
+  subject_long: 'Subiectul are peste 70 de caractere și poate fi tăiat pe telefon.',
+  preheader_missing: 'Lipsește textul scurt care apare lângă subiect.',
+  preheader_long: 'Textul de lângă subiect are peste 100 de caractere și poate fi tăiat.',
+  content_required: 'Emailul nu are conținut.',
+  unknown_merge_tag: 'Emailul folosește un câmp de personalizare necunoscut.',
+  unsubscribe_link_required: 'Lipsește linkul de dezabonare.',
+  gmail_html_clipped: 'Emailul trece de 102 KB, iar Gmail îi va tăia finalul.',
+  gmail_html_near_clip: 'Emailul se apropie de 102 KB, limita de la care Gmail îi taie finalul.',
+};
 
 export type CampaignStep = 'audience' | 'content' | 'check' | 'launch';
 
@@ -43,35 +64,45 @@ export interface CampaignCheck {
     label: string;
     step?: CampaignStep;
     link?: string;
+    limit?: number;
     confirmRisky?: boolean;
     retry?: boolean;
   };
 }
 
+/** A segment with the numbered batches that were cut from it. */
+export interface SegmentGroup {
+  segment: MarketingSegment;
+  batches: MarketingSegment[];
+  nextBatch?: MarketingSegment;
+}
+
+interface DraftPatch {
+  audienceFilter: MarketingAudienceFilter;
+  templateId?: number;
+}
+
 @Component({
   selector: 'app-campaigns',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, AudienceFlowComponent],
+  imports: [CommonModule, FormsModule, RouterLink, AudienceFlowComponent, SegmentBuilderComponent],
+  providers: [{ provide: LOCALE_ID, useValue: 'ro' }],
   templateUrl: './campaigns.component.html',
   styleUrl: './campaigns.component.scss',
 })
 export class CampaignsComponent implements OnInit, OnDestroy {
   @ViewChild('createDialog') createDialogRef?: ElementRef<HTMLDialogElement>;
   @ViewChild('splitDialog') splitDialogRef?: ElementRef<HTMLDialogElement>;
-  @ViewChild('segmentDialog') segmentDialogRef?: ElementRef<HTMLDialogElement>;
+  @ViewChild(SegmentBuilderComponent) segmentBuilder?: SegmentBuilderComponent;
 
   readonly steps: CampaignStep[] = ['audience', 'content', 'check', 'launch'];
   readonly stepTitles: Record<CampaignStep, string> = {
-    audience: '1. Cui trimitem?',
-    content: '2. Ce trimitem?',
-    check: '3. Verificare automată',
-    launch: '4. Lansare & Rezultate',
+    audience: 'Destinatari',
+    content: 'Email',
+    check: 'Verificare',
+    launch: 'Probă și rezultate',
   };
-  readonly checkGroups = [
-    { level: 'stop', title: 'Opresc lansarea (trebuie rezolvate)' },
-    { level: 'look', title: 'Recomandări utile' },
-    { level: 'passed', title: 'Verificări trecute cu succes' },
-  ] as const;
+  readonly segmentSentence = segmentSentence;
 
   brandKits: StoreBrandKit[] = [...DEFAULT_BRAND_KITS];
   warmupStates: DomainWarmupState[] = [];
@@ -81,12 +112,17 @@ export class CampaignsComponent implements OnInit, OnDestroy {
   traceabilityBySegment = new Map<number, MarketingSegmentTraceability>();
 
   homeTab: 'campaigns' | 'segments' = 'campaigns';
-  segmentStoreFilter = 0; // 0 = all stores
+  storeFilter = 0; // 0 = all stores
+  segmentGroups: SegmentGroup[] = [];
+  openGroups = new Set<number>();
 
   selected: MarketingCampaign | null = null;
   step: CampaignStep = 'audience';
 
   filter: MarketingAudienceFilter = this.defaultFilter();
+  audienceMode: 'all' | 'segments' = 'all';
+  excludeOn = false;
+  segmentSearch = '';
   preview: MarketingAudiencePreview | null = null;
   previewLoading = false;
   previewError = '';
@@ -101,41 +137,22 @@ export class CampaignsComponent implements OnInit, OnDestroy {
   resultsReport: CampaignResultsReport | null = null;
   opensByHour: OpensByHourResponse | null = null;
 
-  // Schedule & delivery batching controls
-  scheduleDateTimeLocal = '';
-  deliveryBatchSize = 100;
-  deliveryIntervalSec = 60;
-
-  // Create campaign modal
   newCampaignDomainId = 1;
   newCampaignName = '';
   newCampaignTemplateId: number | null = null;
-  preselectedSegmentId: number | null = null;
-  preselectedLimit: number | null = null;
+  preselectedSegment: MarketingSegment | null = null;
 
-  // Split into fixed batches modal
   splitTargetSegment: MarketingSegment | null = null;
   splitBatchSize = 500;
   splitMaxBatches = 20;
-  splitNamePrefix = '';
   splitting = false;
-
-  // Create / Import CSV segment modal
-  newSegDomainId = 1;
-  newSegMode: 'rules' | 'manual_upload' = 'manual_upload';
-  newSegName = '';
-  newSegDescription = '';
-  newSegEmailsText = '';
-  newSegSourceLabel = 'zerobounce_valid_batch.csv';
-  newSegOrderedWithinDays: number | null = 60;
-  newSegMinOrders: number | null = 1;
-  creatingSegment = false;
 
   loading = true;
   loaded = false;
   actionLoading = false;
-  savingDraft = false;
+  draftError = '';
   errorMessage = '';
+  dialogError = '';
   successMessage = '';
 
   private readonly route = inject(ActivatedRoute);
@@ -150,6 +167,9 @@ export class CampaignsComponent implements OnInit, OnDestroy {
   private contentSub?: Subscription;
   private recipientsSub?: Subscription;
   private resultsSub?: Subscription;
+  private draftTimer?: ReturnType<typeof setTimeout>;
+  private readonly savingDrafts = new Set<number>();
+  private readonly queuedPatches = new Map<number, DraftPatch>();
 
   ngOnInit(): void {
     this.routeSub = this.route.queryParamMap.subscribe(() => this.openFromUrl());
@@ -158,6 +178,7 @@ export class CampaignsComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.routeSub?.unsubscribe();
+    this.flushDraft();
     this.stopRequests();
   }
 
@@ -182,10 +203,7 @@ export class CampaignsComponent implements OnInit, OnDestroy {
         this.templates = (templates || []).filter(
           (t) => t.status === 'active' && Number(t.currentVersion) > 0,
         );
-        this.segments = segments || [];
-        this.traceabilityBySegment = new Map(
-          (traceability || []).map((t) => [Number(t.segmentId), t]),
-        );
+        this.setSegments(segments, traceability);
         this.warmupStates = warmup || [];
 
         if (!this.newCampaignTemplateId && this.templates.length) {
@@ -225,32 +243,98 @@ export class CampaignsComponent implements OnInit, OnDestroy {
     );
   }
 
-  get filteredHomeSegments(): MarketingSegment[] {
-    if (!this.segmentStoreFilter) return this.segments;
-    return this.segments.filter(
-      (s) => !s.domainId || Number(s.domainId) === Number(this.segmentStoreFilter),
+  get homeCampaigns(): MarketingCampaign[] {
+    if (!this.storeFilter) return this.campaigns;
+    return this.campaigns.filter(
+      (c) => Number(c.domainId || c.template?.domainId) === this.storeFilter,
     );
   }
 
-  get campaignStoreSegments(): MarketingSegment[] {
-    const domId = Number(this.filter.domainId || this.selected?.domainId || 0);
-    if (!domId) return this.segments;
-    return this.segments.filter((s) => !s.domainId || Number(s.domainId) === domId);
+  get homeSegments(): SegmentGroup[] {
+    return this.groupsOfStore(this.storeFilter);
   }
 
-  get templatesForNewCampaign(): MarketingTemplate[] {
-    const matching = this.templates.filter(
-      (t) => !t.domainId || Number(t.domainId) === Number(this.newCampaignDomainId),
+  /** What the picker lists: this store's segments, narrowed by the search box. */
+  get pickerGroups(): SegmentGroup[] {
+    const term = this.segmentSearch.trim().toLowerCase();
+    return this.groupsOfStore(Number(this.filter.domainId || 0)).filter(
+      ({ segment }) => !term || segment.name.toLowerCase().includes(term),
     );
-    return matching.length ? matching : this.templates;
   }
 
-  get templatesForSelectedCampaign(): MarketingTemplate[] {
-    const domId = Number(this.filter.domainId || this.selected?.domainId || 0);
-    const matching = this.templates.filter(
-      (t) => !domId || !t.domainId || Number(t.domainId) === domId,
+  private groupsOfStore(domainId: number): SegmentGroup[] {
+    return this.segmentGroups.filter(
+      ({ segment }) => !domainId || !segment.domainId || Number(segment.domainId) === domainId,
     );
-    return matching.length ? matching : this.templates;
+  }
+
+  private setSegments(
+    segments: MarketingSegment[] | null,
+    traceability: MarketingSegmentTraceability[] | null,
+  ): void {
+    this.segments = segments || [];
+    this.traceabilityBySegment = new Map(
+      (traceability || []).map((t) => [Number(t.segmentId), t]),
+    );
+    const groups = new Map<number, SegmentGroup>(
+      this.segments.map((segment) => [Number(segment.id), { segment, batches: [] }]),
+    );
+    for (const segment of this.segments) {
+      const parent = groups.get(this.batchOf(segment)?.parentId ?? 0);
+      if (!parent) continue;
+      parent.batches.push(segment);
+      groups.delete(Number(segment.id));
+    }
+    this.segmentGroups = [...groups.values()];
+    for (const group of this.segmentGroups) {
+      group.batches.sort((a, b) => this.batchOf(a)!.number - this.batchOf(b)!.number);
+      group.nextBatch = group.batches.find((batch) => !this.segmentTrace(batch.id)?.campaignsCount);
+    }
+  }
+
+  /** A chosen batch must not stay hidden inside its closed segment. */
+  private revealChosenBatches(): void {
+    const chosen = new Set([
+      ...(this.filter.includeSegmentIds || []),
+      ...(this.filter.excludeSegmentIds || []),
+    ]);
+    for (const { segment, batches } of this.segmentGroups) {
+      if (batches.some((batch) => chosen.has(Number(batch.id)))) this.openGroups.add(Number(segment.id));
+    }
+  }
+
+  private batchOf(segment: MarketingSegment): { parentId: number; number: number } | null {
+    const match = segment.sourceType === 'split' && /^batch:(\d+):(\d+)$/.exec(segment.sourceLabel || '');
+    return match ? { parentId: Number(match[1]), number: Number(match[2]) } : null;
+  }
+
+  /** "Lotul 3" instead of "Clienți fideli — Batch #03 (500)". */
+  batchName(segment: MarketingSegment): string {
+    const batch = this.batchOf(segment);
+    return batch ? `Lotul ${batch.number}` : segment.name;
+  }
+
+  segmentFullName(segment: MarketingSegment): string {
+    const batch = this.batchOf(segment);
+    if (!batch) return segment.name;
+    const parent = this.segments.find((item) => Number(item.id) === batch.parentId);
+    return `${parent?.name || segment.name.split(' — ')[0]}, lotul ${batch.number}`;
+  }
+
+  segmentNames(ids: number[] | undefined): string {
+    return (ids || [])
+      .map((id) => this.segments.find((item) => Number(item.id) === Number(id)))
+      .map((segment) => (segment ? this.segmentFullName(segment) : 'segment șters'))
+      .join(', ');
+  }
+
+  toggleGroup(group: SegmentGroup): void {
+    const id = Number(group.segment.id);
+    if (!this.openGroups.delete(id)) this.openGroups.add(id);
+  }
+
+  templatesOfStore(domainId?: number | null): MarketingTemplate[] {
+    return this.templates.filter((t) => !t.domainId || Number(t.domainId) === Number(domainId));
   }
 
   segmentTrace(segmentId: number): MarketingSegmentTraceability | undefined {
@@ -260,6 +344,24 @@ export class CampaignsComponent implements OnInit, OnDestroy {
   warmupForDomain(domainId?: number | null): DomainWarmupState | undefined {
     const target = Number(domainId || this.filter.domainId || this.selected?.domainId || 1);
     return this.warmupStates.find((w) => Number(w.domainId) === target);
+  }
+
+  /** A campaign can still carry the template of another store, or one no longer published. */
+  hasForeignTemplate(): boolean {
+    const id = Number(this.selected?.template.id);
+    return !this.templatesOfStore(this.filter.domainId).some((t) => Number(t.id) === id);
+  }
+
+  remainingToday(state: DomainWarmupState): number {
+    return Math.max(0, state.dailyCap - state.sentTodayCount);
+  }
+
+  openRate(campaign: MarketingCampaign): number {
+    return (campaign.uniqueOpenCount || 0) / (campaign.deliveredCount || 1);
+  }
+
+  clickRate(campaign: MarketingCampaign): number {
+    return (campaign.uniqueClickCount || 0) / (campaign.deliveredCount || 1);
   }
 
   goTo(step: CampaignStep): void {
@@ -273,28 +375,15 @@ export class CampaignsComponent implements OnInit, OnDestroy {
     }, 30);
   }
 
-  // Create campaign dialog
-  openCreate(prefillSegment?: MarketingSegment): void {
+  openCreate(segment: MarketingSegment | null = null): void {
     this.clearMessages();
-    if (prefillSegment) {
-      this.newCampaignDomainId = Number(prefillSegment.domainId || 1);
-      this.preselectedSegmentId = Number(prefillSegment.id);
-      this.preselectedLimit =
-        prefillSegment.isLocked && prefillSegment.cachedCount > 0
-          ? Math.min(10000, prefillSegment.cachedCount)
-          : 500;
-      this.newCampaignName = `Campanie — ${prefillSegment.name}`.slice(0, 175);
-    } else {
-      this.preselectedSegmentId = null;
-      this.preselectedLimit = null;
-      this.newCampaignName = '';
+    this.preselectedSegment = segment;
+    if (segment?.domainId || this.storeFilter) {
+      this.newCampaignDomainId = Number(segment?.domainId || this.storeFilter);
     }
-    this.syncTemplateForStore(this.newCampaignDomainId);
-    const dlg = this.createDialogRef?.nativeElement;
-    if (dlg && !dlg.open) {
-      this.attachLightDismiss(dlg);
-      dlg.showModal();
-    }
+    this.newCampaignName = segment ? this.segmentFullName(segment).slice(0, 180) : '';
+    this.onNewCampaignStoreChange(this.newCampaignDomainId);
+    this.showDialog(this.createDialogRef);
   }
 
   closeCreate(): void {
@@ -303,63 +392,53 @@ export class CampaignsComponent implements OnInit, OnDestroy {
 
   onNewCampaignStoreChange(domainId: number): void {
     this.newCampaignDomainId = Number(domainId);
-    this.syncTemplateForStore(this.newCampaignDomainId);
-  }
-
-  private syncTemplateForStore(domainId: number): void {
-    const list = this.templates.filter((t) => Number(t.domainId) === Number(domainId));
-    if (list.length) {
-      this.newCampaignTemplateId = Number(list[0].id);
-    } else if (this.templates.length) {
-      this.newCampaignTemplateId = Number(this.templates[0].id);
-    }
+    const first = this.templatesOfStore(this.newCampaignDomainId)[0];
+    this.newCampaignTemplateId = first ? Number(first.id) : null;
   }
 
   createCampaign(): void {
     const name = this.newCampaignName.trim();
     if (!name || !this.newCampaignTemplateId || this.actionLoading) return;
     this.actionLoading = true;
-    this.clearMessages();
+    this.dialogError = '';
 
-    const initialFilter: MarketingAudienceFilter = {
+    const segment = this.preselectedSegment;
+    const audienceFilter: MarketingAudienceFilter = {
       ...this.defaultFilter(),
-      domainId: Number(this.newCampaignDomainId),
-      limit: this.preselectedLimit || 500,
-      ...(this.preselectedSegmentId
-        ? { includeSegmentIds: [this.preselectedSegmentId] }
-        : {}),
+      domainId: this.newCampaignDomainId,
+      includeSegmentIds: segment ? [Number(segment.id)] : [],
     };
+    if (segment?.isLocked && segment.cachedCount) {
+      audienceFilter.limit = Math.min(MAX_RECIPIENTS, segment.cachedCount);
+    }
 
     this.campaignsService
-      .create(name, Number(this.newCampaignTemplateId), Number(this.newCampaignDomainId), initialFilter)
+      .create(name, Number(this.newCampaignTemplateId), this.newCampaignDomainId)
       .subscribe({
         next: (created) => {
-          this.campaigns = [created, ...this.campaigns];
+          this.campaigns = [{ ...created, audienceFilter }, ...this.campaigns];
           this.actionLoading = false;
           this.closeCreate();
-          this.router.navigate(['/marketing/campaigns'], {
-            queryParams: { campaign: created.id, step: 'audience' },
-          });
+          // The API takes the audience only on an existing draft, so it is saved right after opening.
+          this.router
+            .navigate(['/marketing/campaigns'], {
+              queryParams: { campaign: created.id, step: 'audience' },
+            })
+            .then(() => this.saveDraft());
         },
         error: (error) => {
           this.actionLoading = false;
-          this.errorMessage = this.apiMessage(error, 'Campania nu a putut fi creată.');
+          this.dialogError = this.apiMessage(error, 'Campania nu a putut fi creată.');
         },
       });
   }
 
-  // Split segment into fixed batches dialog
   openSplitModal(segment: MarketingSegment): void {
     this.clearMessages();
     this.splitTargetSegment = segment;
     this.splitBatchSize = 500;
     this.splitMaxBatches = 20;
-    this.splitNamePrefix = segment.name.split(' — ')[0].trim();
-    const dlg = this.splitDialogRef?.nativeElement;
-    if (dlg && !dlg.open) {
-      this.attachLightDismiss(dlg);
-      dlg.showModal();
-    }
+    this.showDialog(this.splitDialogRef);
   }
 
   closeSplitModal(): void {
@@ -367,195 +446,106 @@ export class CampaignsComponent implements OnInit, OnDestroy {
   }
 
   confirmSplitBatches(): void {
-    if (!this.splitTargetSegment || this.splitting) return;
+    const segment = this.splitTargetSegment;
+    if (!segment || this.splitting) return;
     this.splitting = true;
-    this.clearMessages();
+    this.dialogError = '';
     this.campaignsService
-      .splitSegment(this.splitTargetSegment.id, {
-        batchSize: Number(this.splitBatchSize) || 500,
-        maxBatches: Number(this.splitMaxBatches) || 20,
+      .splitSegment(segment.id, {
+        batchSize: Number(this.splitBatchSize),
+        maxBatches: Number(this.splitMaxBatches),
         onlySafeToSend: true,
-        namePrefix: this.splitNamePrefix.trim() || this.splitTargetSegment.name,
       })
       .subscribe({
         next: (batches) => {
           this.splitting = false;
           this.closeSplitModal();
-          this.successMessage = `Au fost create ${batches.length} batch-uri înghețate (ordonate de la cei mai recenți clienți), fără suprapunere între ele.`;
-          this.refreshSegmentsAndTraceability();
+          this.openGroups.add(Number(segment.id));
+          this.successMessage = `„${segment.name}” a fost împărțit în ${batches.length} ${batches.length === 1 ? 'lot' : 'loturi'}.`;
+          this.refreshSegments();
         },
         error: (err) => {
           this.splitting = false;
-          this.errorMessage = this.apiMessage(
-            err,
-            'Împărțirea în batch-uri a eșuat.',
-          );
+          this.dialogError = this.apiMessage(err, 'Segmentul nu a putut fi împărțit.');
         },
       });
   }
 
-  // Create / Import CSV Segment modal
-  openNewSegmentModal(): void {
+  openSegment(segment: MarketingSegment | null = null): void {
     this.clearMessages();
-    this.newSegDomainId = this.segmentStoreFilter || Number(this.filter.domainId || 1);
-    this.newSegMode = 'manual_upload';
-    this.newSegName = '';
-    this.newSegDescription = '';
-    this.newSegEmailsText = '';
-    this.newSegSourceLabel = 'zerobounce_valid_batch.csv';
-    const dlg = this.segmentDialogRef?.nativeElement;
-    if (dlg && !dlg.open) {
-      this.attachLightDismiss(dlg);
-      dlg.showModal();
+    this.segmentBuilder?.open(
+      Number(this.selected ? this.filter.domainId : this.storeFilter) || 1,
+      segment,
+    );
+  }
+
+  onSegmentSaved(segment: MarketingSegment): void {
+    this.successMessage = `Segmentul „${segment.name}” a fost salvat.`;
+    const known = this.segments.some((item) => Number(item.id) === Number(segment.id));
+    if (!known && this.selected && !this.locked && this.audienceMode === 'segments') {
+      this.toggleIncludeSegment(segment);
     }
+    this.refreshSegments();
   }
 
-  closeNewSegmentModal(): void {
-    this.segmentDialogRef?.nativeElement?.close();
-  }
-
-  onCsvFilePicked(event: Event): void {
-    const input = event.target as HTMLInputElement;
-    const file = input.files?.[0];
-    if (!file) return;
-    this.newSegSourceLabel = file.name;
-    if (!this.newSegName.trim()) {
-      this.newSegName = file.name.replace(/\.[a-z0-9]+$/i, '').slice(0, 120);
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const raw = String(reader.result || '');
-      const matches = raw.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) || [];
-      const unique = Array.from(new Set(matches.map((m) => m.toLowerCase())));
-      this.newSegEmailsText = unique.join('\n');
-      input.value = '';
-    };
-    reader.readAsText(file);
-  }
-
-  get parsedUploadEmailsCount(): number {
-    if (!this.newSegEmailsText.trim()) return 0;
-    const matches =
-      this.newSegEmailsText.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) || [];
-    return new Set(matches.map((e) => e.toLowerCase())).size;
-  }
-
-  saveNewSegment(): void {
-    if (!this.newSegName.trim() || this.creatingSegment) return;
-    this.creatingSegment = true;
-    this.clearMessages();
-
-    if (this.newSegMode === 'manual_upload') {
-      const emails = Array.from(
-        new Set(
-          (
-            this.newSegEmailsText.match(
-              /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
-            ) || []
-          ).map((e) => e.toLowerCase()),
-        ),
-      );
-      if (!emails.length) {
-        this.creatingSegment = false;
-        this.errorMessage = 'Adaugă cel puțin o adresă de email sau încarcă un fișier CSV.';
-        return;
-      }
-      this.campaignsService
-        .createSegment({
-          name: this.newSegName.trim(),
-          description: this.newSegDescription.trim() || undefined,
-          domainId: Number(this.newSegDomainId),
-          sourceType: 'manual_upload',
-          sourceLabel: this.newSegSourceLabel.trim() || 'manual_list',
-          emails,
-          isLocked: true,
-        })
-        .subscribe({
-          next: (seg) => {
-            this.creatingSegment = false;
-            this.closeNewSegmentModal();
-            this.successMessage = `Segmentul „${seg.name}” (${seg.cachedCount} contacte din baza MailPal) a fost salvat.`;
-            this.refreshSegmentsAndTraceability();
-          },
-          error: (err) => {
-            this.creatingSegment = false;
-            this.errorMessage = this.apiMessage(err, 'Segmentul nu a putut fi salvat.');
-          },
-        });
+  deleteSegment(segment: MarketingSegment): void {
+    const used = this.segmentTrace(segment.id)?.campaignsCount;
+    const warning = used
+      ? ' Este folosit în campanii: ciornele care îl folosesc nu vor mai putea număra destinatarii.'
+      : '';
+    if (!confirm(`Ștergi segmentul „${this.segmentFullName(segment)}”? Contactele rămân în MailPal.${warning}`)) {
       return;
     }
-
-    const conditions: Array<{ field: string; operator?: string; value: any }> = [];
-    if (this.newSegOrderedWithinDays && this.newSegOrderedWithinDays > 0) {
-      conditions.push({
-        field: 'ordered_within_days',
-        value: Number(this.newSegOrderedWithinDays),
-      });
-    }
-    if (this.newSegMinOrders && this.newSegMinOrders > 0) {
-      conditions.push({
-        field: 'order_count',
-        operator: 'gte',
-        value: Number(this.newSegMinOrders),
-      });
-    }
-    if (!conditions.length) {
-      conditions.push({ field: 'order_count', operator: 'gte', value: 1 });
-    }
-
-    this.campaignsService
-      .createSegment({
-        name: this.newSegName.trim(),
-        description: this.newSegDescription.trim() || undefined,
-        domainId: Number(this.newSegDomainId),
-        sourceType: 'rules',
-        conditions,
-      })
-      .subscribe({
-        next: (seg) => {
-          this.creatingSegment = false;
-          this.closeNewSegmentModal();
-          this.successMessage = `Segmentul dinamic „${seg.name}” a fost creat.`;
-          this.refreshSegmentsAndTraceability();
-        },
-        error: (err) => {
-          this.creatingSegment = false;
-          this.errorMessage = this.apiMessage(err, 'Segmentul nu a putut fi creat.');
-        },
-      });
-  }
-
-  private refreshSegmentsAndTraceability(): void {
-    forkJoin({
-      segments: this.campaignsService.listSegments(),
-      traceability: this.campaignsService.segmentTraceability(),
-    }).subscribe({
-      next: ({ segments, traceability }) => {
-        this.segments = segments || [];
-        this.traceabilityBySegment = new Map(
-          (traceability || []).map((t) => [Number(t.segmentId), t]),
-        );
+    this.clearMessages();
+    this.campaignsService.deleteSegment(segment.id).subscribe({
+      next: () => {
+        this.successMessage = `Segmentul „${this.segmentFullName(segment)}” a fost șters.`;
+        this.refreshSegments();
       },
+      error: (err) =>
+        (this.errorMessage = this.apiMessage(err, 'Segmentul nu a putut fi șters.')),
     });
   }
 
-  // Audience filters & segment toggles
+  private refreshSegments(): void {
+    forkJoin({
+      segments: this.campaignsService.listSegments(),
+      traceability: this.campaignsService.segmentTraceability().pipe(catchError(() => of([]))),
+    }).subscribe({
+      next: ({ segments, traceability }) => this.setSegments(segments, traceability),
+      error: () =>
+        (this.errorMessage = 'Lista de segmente nu a putut fi reîncărcată. Reîncarcă pagina.'),
+    });
+  }
+
+  private showDialog(ref?: ElementRef<HTMLDialogElement>): void {
+    this.dialogError = '';
+    ref?.nativeElement.showModal();
+  }
+
+  setAudienceMode(mode: 'all' | 'segments'): void {
+    if (this.audienceMode === mode) return;
+    this.audienceMode = mode;
+    if (mode === 'all') this.filter.includeSegmentIds = [];
+    this.segmentsChanged();
+  }
+
+  setExcludeOn(on: boolean): void {
+    this.excludeOn = on;
+    if (on || !this.filter.excludeSegmentIds?.length) return;
+    this.filter.excludeSegmentIds = [];
+    this.segmentsChanged();
+  }
+
   onCampaignStoreChange(domainId: number): void {
-    if (this.locked) return;
     this.filter.domainId = Number(domainId);
-    // Keep only segments belonging to this store or global
-    const validIds = new Set(
-      this.segments
-        .filter((s) => !s.domainId || Number(s.domainId) === Number(domainId))
-        .map((s) => Number(s.id)),
-    );
-    this.filter.includeSegmentIds = (this.filter.includeSegmentIds || []).filter((id) =>
-      validIds.has(Number(id)),
-    );
-    this.filter.excludeSegmentIds = (this.filter.excludeSegmentIds || []).filter((id) =>
-      validIds.has(Number(id)),
-    );
-    this.countAudience();
+    const allowed = (id: number) => {
+      const segment = this.segments.find((item) => Number(item.id) === Number(id));
+      return Boolean(segment && (!segment.domainId || Number(segment.domainId) === Number(domainId)));
+    };
+    this.filter.includeSegmentIds = (this.filter.includeSegmentIds || []).filter(allowed);
+    this.filter.excludeSegmentIds = (this.filter.excludeSegmentIds || []).filter(allowed);
+    this.segmentsChanged();
     this.loadOpensByHour(Number(domainId));
   }
 
@@ -567,105 +557,133 @@ export class CampaignsComponent implements OnInit, OnDestroy {
     return Boolean(this.filter.excludeSegmentIds?.includes(Number(segmentId)));
   }
 
-  toggleIncludeSegment(seg: MarketingSegment): void {
-    if (this.locked) return;
-    const id = Number(seg.id);
-    const cur = new Set(this.filter.includeSegmentIds || []);
-    if (cur.has(id)) {
-      cur.delete(id);
-    } else {
-      cur.add(id);
-      this.filter.excludeSegmentIds = (this.filter.excludeSegmentIds || []).filter(
-        (x) => Number(x) !== id,
-      );
-      if (seg.isLocked && seg.cachedCount > 0 && cur.size === 1) {
-        this.filter.limit = Math.min(10000, Math.max(this.filter.limit || 500, seg.cachedCount));
-      }
+  toggleIncludeSegment(segment: MarketingSegment): void {
+    const id = Number(segment.id);
+    const ids = new Set(this.filter.includeSegmentIds || []);
+    if (!ids.delete(id)) {
+      ids.add(id);
+      this.filter.excludeSegmentIds = this.filter.excludeSegmentIds?.filter((x) => x !== id);
     }
-    this.filter.includeSegmentIds = Array.from(cur);
-    this.countAudience();
+    this.filter.includeSegmentIds = [...ids];
+    this.segmentsChanged();
   }
 
-  toggleExcludeSegment(seg: MarketingSegment): void {
-    if (this.locked) return;
-    const id = Number(seg.id);
-    const cur = new Set(this.filter.excludeSegmentIds || []);
-    if (cur.has(id)) {
-      cur.delete(id);
-    } else {
-      cur.add(id);
-      this.filter.includeSegmentIds = (this.filter.includeSegmentIds || []).filter(
-        (x) => Number(x) !== id,
-      );
+  toggleExcludeSegment(segment: MarketingSegment): void {
+    const id = Number(segment.id);
+    const ids = new Set(this.filter.excludeSegmentIds || []);
+    if (!ids.delete(id)) {
+      ids.add(id);
+      this.filter.includeSegmentIds = this.filter.includeSegmentIds?.filter((x) => x !== id);
     }
-    this.filter.excludeSegmentIds = Array.from(cur);
-    this.countAudience();
+    this.filter.excludeSegmentIds = [...ids];
+    this.segmentsChanged();
   }
 
-  setFatigueDays(days: number | undefined): void {
-    if (this.locked) return;
-    this.filter.skipEmailedWithinDays = days;
-    this.countAudience();
+  private segmentsChanged(): void {
+    // A confirmation given for one risky segment must not cover the next one.
+    this.filter.confirmRiskySegments = undefined;
+    this.filterChanged();
   }
 
-  setQuickRecency(days: number | undefined, winback = false): void {
-    if (this.locked) return;
-    if (winback) {
-      this.filter.orderedWithinDays = undefined;
-      this.filter.notOrderedWithinDays = 180;
-    } else {
-      this.filter.notOrderedWithinDays = undefined;
-      this.filter.orderedWithinDays = days;
+  /** Recounts and saves together, shortly after the last change. */
+  filterChanged(): void {
+    if (!this.selected || this.locked) return;
+    clearTimeout(this.draftTimer);
+    this.draftTimer = undefined;
+    this.audienceSub?.unsubscribe();
+    this.previewError = '';
+    if (this.needsSegment) {
+      this.preview = null;
+      this.previewLoading = false;
+      return;
     }
-    this.countAudience();
+    this.previewLoading = true;
+    this.draftTimer = setTimeout(() => {
+      this.countAudience();
+      this.flushDraft();
+    }, 350);
   }
 
-  setQuickLimit(limit: number): void {
-    if (this.locked) return;
+  setLimit(limit: number): void {
     this.filter.limit = limit;
-    this.countAudience();
+    this.filterChanged();
   }
 
-  saveDraftSettings(templateIdOverride?: number): void {
-    if (!this.selected || this.locked || this.savingDraft) return;
-    this.savingDraft = true;
+  /** "Only some segments" with none picked yet would otherwise mean everybody. */
+  get needsSegment(): boolean {
+    return this.audienceMode === 'segments' && !this.filter.includeSegmentIds?.length;
+  }
+
+  get extraFilterCount(): number {
+    const { orderedWithinDays, notOrderedWithinDays, minOrders, minTotalSpent, city } = this.filter;
+    return [orderedWithinDays, notOrderedWithinDays, minOrders, minTotalSpent, city?.trim()].filter(Boolean).length;
+  }
+
+  get draftPending(): boolean {
+    return this.draftTimer !== undefined || this.savingDrafts.has(Number(this.selected?.id));
+  }
+
+  private flushDraft(): void {
+    if (this.draftTimer === undefined) return;
+    clearTimeout(this.draftTimer);
+    this.draftTimer = undefined;
+    this.saveDraft();
+  }
+
+  saveDraft(templateId?: number): void {
+    if (!this.selected || this.locked || this.needsSegment) return;
+    this.sendDraft(this.selected, {
+      audienceFilter: this.cleanFilter(),
+      ...(templateId ? { templateId } : {}),
+    });
+  }
+
+  private sendDraft(campaign: MarketingCampaign, patch: DraftPatch): void {
+    const id = Number(campaign.id);
+    if (this.savingDrafts.has(id)) {
+      this.queuedPatches.set(id, { ...this.queuedPatches.get(id), ...patch });
+      return;
+    }
+    this.savingDrafts.add(id);
+    this.draftError = '';
     this.campaignsService
-      .updateDraft(this.selected.id, {
-        revision: this.selected.revision,
-        domainId: this.filter.domainId ? Number(this.filter.domainId) : undefined,
-        templateId: templateIdOverride ? Number(templateIdOverride) : undefined,
-        audienceFilter: this.cleanFilter(),
-        confirmRiskySegments: Boolean(this.filter.confirmRiskySegments),
+      .updateDraft(id, {
+        revision: campaign.revision,
+        domainId: patch.audienceFilter.domainId,
+        confirmRiskySegments: Boolean(patch.audienceFilter.confirmRiskySegments),
+        ...patch,
       })
       .subscribe({
         next: (updated) => {
-          this.savingDraft = false;
+          this.savingDrafts.delete(id);
           this.replaceCampaign(updated);
-          if (templateIdOverride) {
-            this.loadContent(updated);
-          }
-          this.successMessage = 'Setările campaniei au fost salvate.';
+          if (patch.templateId && Number(this.selected?.id) === id) this.loadContent(updated);
+          const queued = this.queuedPatches.get(id);
+          this.queuedPatches.delete(id);
+          if (queued) this.sendDraft(updated, queued);
         },
         error: (err) => {
-          this.savingDraft = false;
-          this.errorMessage = this.apiMessage(err, 'Setările nu au putut fi salvate.');
+          this.savingDrafts.delete(id);
+          this.queuedPatches.delete(id);
+          this.draftError = err?.status === 409
+            ? 'Campania a fost schimbată în altă fereastră. Reîncarcă pagina ca să vezi ultima variantă.'
+            : this.apiMessage(err, 'Ultimele modificări nu s-au salvat.');
         },
       });
   }
 
-  onChangeCampaignTemplate(nextTemplateId: number): void {
-    if (!this.selected || this.locked) return;
-    if (Number(nextTemplateId) === Number(this.selected.templateId)) return;
-    this.saveDraftSettings(Number(nextTemplateId));
+  onChangeCampaignTemplate(templateId: number): void {
+    if (!this.selected || Number(templateId) === Number(this.selected.templateId)) return;
+    this.saveDraft(Number(templateId));
   }
 
-  confirmRiskySegmentsAndRetry(): void {
+  confirmRiskySegments(): void {
     this.filter.confirmRiskySegments = true;
-    this.saveDraftSettings();
+    this.saveDraft();
   }
 
   countAudience(): void {
-    if (!this.selected || this.locked) return;
+    if (!this.selected || this.locked || this.needsSegment) return;
     this.audienceSub?.unsubscribe();
     this.previewLoading = true;
     this.previewError = '';
@@ -681,7 +699,7 @@ export class CampaignsComponent implements OnInit, OnDestroy {
           this.previewLoading = false;
           this.previewError = this.apiMessage(
             error,
-            'Audiența nu a putut fi calculată. Încearcă din nou.',
+            'Destinatarii nu au putut fi numărați. Încearcă din nou.',
           );
         },
       });
@@ -702,7 +720,6 @@ export class CampaignsComponent implements OnInit, OnDestroy {
         this.preview = result.preview;
         this.replaceCampaign(result.campaign);
         this.actionLoading = false;
-        this.successMessage = `Lista de ${result.snapshotCount.toLocaleString()} destinatari verificați a fost confirmată și blocată.`;
         this.loadRecipients(result.campaign.id);
         this.loadResults(result.campaign.id);
         this.goTo('launch');
@@ -711,7 +728,7 @@ export class CampaignsComponent implements OnInit, OnDestroy {
         this.actionLoading = false;
         this.errorMessage = this.apiMessage(
           error,
-          'Lista de destinatari nu a putut fi confirmată.',
+          'Lista nu a putut fi confirmată.',
         );
       },
     });
@@ -725,45 +742,29 @@ export class CampaignsComponent implements OnInit, OnDestroy {
     this.clearMessages();
     const id = this.selected.id;
     this.campaignsService.dryRun(id).subscribe({
-      next: (result) => {
-        this.successMessage = `Simulare reușită: ${result.simulated.toLocaleString()} destinatari pregătiți pentru livrare, ${result.suppressed.toLocaleString()} opriți automat de filtrele de protecție (niciun email real nu a fost trimis).`;
+      next: () => {
         this.reloadSelected(id);
       },
       error: (error) => {
         this.actionLoading = false;
-        this.errorMessage = this.apiMessage(error, 'Simularea nu a putut fi rulată.');
+        this.errorMessage = this.apiMessage(error, 'Proba nu a putut fi rulată.');
       },
     });
   }
 
-  scheduleCampaign(rehearsal = true): void {
-    if (!this.selected || !this.locked || this.actionLoading) return;
+  /** A saved schedule would go out for real as soon as sending is switched on. */
+  stopSchedule(): void {
+    if (!this.selected || this.actionLoading) return;
     this.actionLoading = true;
     this.clearMessages();
-    const iso = this.scheduleDateTimeLocal
-      ? new Date(this.scheduleDateTimeLocal).toISOString()
-      : undefined;
     const id = this.selected.id;
-    this.campaignsService
-      .schedule(id, {
-        scheduledAt: iso,
-        scheduleTimezone: 'Europe/Bucharest',
-        batchSize: Number(this.deliveryBatchSize) || 100,
-        batchIntervalSeconds: Number(this.deliveryIntervalSec) || 60,
-        rehearsal,
-      })
-      .subscribe({
-        next: () => {
-          this.successMessage = rehearsal
-            ? 'Programarea și eșalonarea pe sub-loturi au fost testate și salvate în mod Simulare (SES extern rămâne oprit).'
-            : 'Campania a fost programată pentru trimitere.';
-          this.reloadSelected(id);
-        },
-        error: (err) => {
-          this.actionLoading = false;
-          this.errorMessage = this.apiMessage(err, 'Programarea campaniei a eșuat.');
-        },
-      });
+    this.campaignsService.pause(id).subscribe({
+      next: () => this.reloadSelected(id),
+      error: (err) => {
+        this.actionLoading = false;
+        this.errorMessage = this.apiMessage(err, 'Programarea nu a putut fi oprită.');
+      },
+    });
   }
 
   get locked(): boolean {
@@ -780,6 +781,8 @@ export class CampaignsComponent implements OnInit, OnDestroy {
       && !this.locked
       && !this.actionLoading
       && !this.checking
+      && !this.draftPending
+      && !this.draftError
       && !this.problemCount
       && this.recipientCount,
     );
@@ -790,196 +793,157 @@ export class CampaignsComponent implements OnInit, OnDestroy {
     return this.preview ? this.preview.snapshotSize : null;
   }
 
-  get matchedCount(): number | null {
-    if (this.recipientCount === null) return null;
-    if (this.preview) return this.preview.total;
-    return this.selected ? this.selected.snapshotCount + this.selected.snapshotExcludedCount : null;
+  /** Live count for a draft, the saved one for a confirmed list. */
+  private get counts(): Partial<MarketingAudiencePreview> | null {
+    return (this.locked ? this.selected?.snapshotSummary : this.preview) || null;
   }
 
-  get limitReached(): boolean {
-    return Boolean(
-      !this.locked
-      && this.preview
-      && this.preview.eligible >= this.filterLimit
-      && this.preview.snapshotSize === this.filterLimit,
-    );
+  get matchedCount(): number | null {
+    if (this.recipientCount === null) return null;
+    return this.recipientCount + this.exits.reduce((sum, exit) => sum + exit.count, 0);
+  }
+
+  get overlapping(): boolean {
+    return Boolean(this.preview?.segmentBreakdown?.some((item) => item.unique < item.total));
   }
 
   get exits(): AudienceExit[] {
-    if (!this.preview) {
-      const held = this.selected?.snapshotExcludedCount ?? 0;
-      return held ? [{ label: 'Opriți pentru protecție', count: held, fill: 'var(--fill-other)' }] : [];
+    const counts = this.counts;
+    if (!counts?.byEligibility || counts.eligible === undefined || this.recipientCount === null) {
+      const held = this.locked ? this.selected?.snapshotExcludedCount || 0 : 0;
+      return held ? [{ label: 'Lăsați pe dinafară', count: held, fill: 'var(--fill-other)' }] : [];
     }
-    const counts = this.preview.byEligibility;
-    const skippedFatigue = this.preview.skippedRecentEmailCount || 0;
-    const overLimit = Math.max(0, this.preview.eligible - this.preview.snapshotSize);
-    const optedOut = Math.max(
-      0,
-      (this.preview.technicallySafe ?? counts.safe_to_send)
-        - this.preview.eligible
-        - skippedFatigue,
-    );
+    const byState = counts.byEligibility;
+    const recent = counts.skippedRecentEmailCount || 0;
+    const safe = counts.technicallySafe ?? byState.safe_to_send;
     return [
-      { label: 'Peste limita campaniei', count: overLimit, fill: 'var(--fill-limit)' },
-      { label: 'Au primit email recent (pauză)', count: skippedFatigue, fill: 'var(--fill-other)' },
-      { label: 'Dezabonați pe magazin', count: optedOut, fill: 'var(--fill-other)' },
-      { label: 'În coada ZeroBounce (review)', count: counts.review, fill: 'var(--fill-review)' },
-      { label: 'Neverificați încă', count: counts.pending, fill: 'var(--fill-pending)' },
-      { label: 'Invalizi / Hard Bounce / Spam', count: counts.do_not_send, fill: 'var(--fill-blocked)' },
+      { label: 'Peste limita campaniei', count: counts.eligible - this.recipientCount, fill: 'var(--fill-limit)' },
+      { label: 'Din segmentele excluse', count: counts.excludedBySegmentsCount || 0, fill: 'var(--fill-other)' },
+      { label: 'Au primit email recent', count: recent, fill: 'var(--fill-other)' },
+      { label: 'Dezabonați', count: safe - counts.eligible - recent, fill: 'var(--fill-other)' },
+      { label: 'Adrese de verificat', count: byState.review, fill: 'var(--fill-review)' },
+      { label: 'Adrese neverificate', count: byState.pending, fill: 'var(--fill-pending)' },
+      { label: 'Adrese blocate', count: byState.do_not_send, fill: 'var(--fill-blocked)' },
     ].filter((item) => item.count > 0);
+  }
+
+  /** The chosen audience in words, for a list that can no longer be edited. */
+  get audienceFacts(): string[] {
+    const f = this.filter;
+    return [
+      f.includeSegmentIds?.length
+        ? `Segmente: ${this.segmentNames(f.includeSegmentIds)}`
+        : `Toți clienții ${this.storeName(f.domainId)}`,
+      f.excludeSegmentIds?.length ? `Fără: ${this.segmentNames(f.excludeSegmentIds)}` : '',
+      f.skipEmailedWithinDays
+        ? `Fără cei care au primit email în ultimele ${f.skipEmailedWithinDays === 1 ? '24 de ore' : f.skipEmailedWithinDays + ' zile'}`
+        : '',
+      f.orderedWithinDays ? `Au comandat în ultimele ${f.orderedWithinDays} zile` : '',
+      f.notOrderedWithinDays ? `Nu au comandat în ultimele ${f.notOrderedWithinDays} zile` : '',
+      f.minOrders ? `Cel puțin ${f.minOrders} comenzi` : '',
+      f.minTotalSpent ? `Au cheltuit cel puțin ${this.num(f.minTotalSpent)} lei` : '',
+      f.city ? `Orașul ${f.city}` : '',
+      `Cel mult ${this.num(this.filterLimit)} destinatari`,
+    ].filter(Boolean);
+  }
+
+  private num(value: number): string {
+    return value.toLocaleString('ro-RO');
   }
 
   get checks(): CampaignCheck[] {
     if (!this.selected) return [];
     const list: CampaignCheck[] = [];
-    const version = this.selected.templateVersion;
-    const editLink = `/marketing/templates/${this.selected.template.id}/edit`;
-    const warmup = this.warmupForDomain();
+    const stop = (title: string, action?: CampaignCheck['action'], detail?: string) =>
+      list.push({ level: 'stop', title, action, detail });
+    const look = (title: string, action?: CampaignCheck['action'], detail?: string) =>
+      list.push({ level: 'look', title, action, detail });
+    const pass = (title: string) => list.push({ level: 'passed', title });
 
-    if (!this.selected.name.trim()) {
-      list.push({ level: 'stop', title: 'Campania nu are nume.' });
-    } else {
-      list.push({ level: 'passed', title: 'Numele campaniei este completat.' });
+    const { template, templateVersion: version } = this.selected;
+    const studio = { label: 'Deschide în Studio', link: `/marketing/templates/${template.id}/edit` };
+    const toAudience: CampaignCheck['action'] = { label: 'Vezi destinatarii', step: 'audience' };
+    const count = this.recipientCount;
+
+    if (this.needsSegment) {
+      stop('Niciun segment ales.', { label: 'Alege segmente', step: 'audience' });
+    } else if (!this.locked && this.previewError) {
+      stop('Destinatarii nu au putut fi numărați.', { label: 'Numără din nou', retry: true }, this.previewError);
+    } else if (count === 0) {
+      stop('Nimeni nu se potrivește cu alegerile făcute.', toAudience, 'Alege alt segment sau renunță la un filtru.');
+    } else if (count !== null) {
+      pass(`${this.num(count)} destinatari, toți cu adrese verificate și fără dezabonați.`);
     }
 
-    // Audience checks
-    if (!this.locked && this.previewError) {
-      list.push({
-        level: 'stop',
-        title: 'Audiența nu a putut fi numărată.',
-        detail: this.previewError,
-        action: { label: 'Recalculează', retry: true },
-      });
-    } else if (this.recipientCount === 0) {
-      list.push({
-        level: 'stop',
-        title: 'Niciun client nu se potrivește filtrelor alese.',
-        detail: 'Selectează alt segment sau lărgește perioada comenzilor.',
-        action: { label: 'Mergi la Audiență', step: 'audience' },
-      });
-    } else if (this.recipientCount !== null) {
-      list.push({
-        level: 'passed',
-        title: `${this.recipientCount.toLocaleString()} destinatari verificați (doar adrese safe_to_send, fără dezabonați).`,
-      });
+    if (!this.locked && this.preview?.hasRiskySegments && !this.filter.confirmRiskySegments) {
+      const names = (this.preview.riskySegments || []).map((item) => item.name).join(', ');
+      stop(
+        `Numele „${names}” sugerează dezabonați sau adrese respinse.`,
+        { label: 'Am verificat, e în regulă', confirmRisky: true },
+        'Scoate segmentul sau confirmă că oamenii din el pot primi emailuri.',
+      );
     }
 
-    // Risky segment name guard
-    if (
-      !this.locked
-      && this.preview?.hasRiskySegments
-      && !this.filter.confirmRiskySegments
-    ) {
-      const names = (this.preview.riskySegments || []).map((r) => r.name).join(', ');
-      list.push({
-        level: 'stop',
-        title: `Segmentul selectat (${names}) are un nume ce sugerează dezabonați sau bounce.`,
-        detail: 'Elimină segmentul sau confirmă explicit că este sigur.',
-        action: { label: 'Confirm că este sigur', confirmRisky: true },
-      });
-    }
-
-    // Warm-up daily cap check
-    if (warmup && this.recipientCount !== null) {
-      const remainingToday = Math.max(0, warmup.dailyCap - warmup.sentToday);
-      if (warmup.circuitBreakerTrippedAt) {
-        list.push({
-          level: 'stop',
-          title: `Protecția anti-spam (Circuit Breaker) este activă pe ${warmup.shopDomain}.`,
-          detail: warmup.circuitBreakerReason || 'Verifică rata de bounce/spam înainte de reluare.',
-        });
-      } else if (this.recipientCount > remainingToday) {
-        list.push({
-          level: 'look',
-          title: `Lista (${this.recipientCount.toLocaleString()}) depășește cota Warm-Up rămasă azi (${remainingToday.toLocaleString()} / ${warmup.dailyCap.toLocaleString()} pe ${warmup.shopDomain}).`,
-          detail: 'Pentru Etapa 1 de Warm-Up recomandăm batch-uri de câte 500 destinatari/zi.',
-          action: { label: 'Ajustează la 500', step: 'audience' },
-        });
+    const quota = this.warmupForDomain();
+    if (quota && count !== null) {
+      const left = this.remainingToday(quota);
+      const store = this.storeName(quota.domainId, quota.shopDomain);
+      if (quota.circuitTrippedAt) {
+        stop(
+          `Trimiterile ${store} sunt oprite de protecție.`,
+          undefined,
+          'Prea multe adrese respinse sau reclamații. Verifică lista înainte de reluare.',
+        );
+      } else if (count > left) {
+        look(
+          `Lista depășește ce mai poți trimite azi: ${this.num(left)} din ${this.num(quota.dailyCap)}.`,
+          !this.locked && left ? { label: `Limitează la ${this.num(left)}`, limit: left } : undefined,
+          'Restul ar pleca în zilele următoare.',
+        );
       } else {
-        list.push({
-          level: 'passed',
-          title: `Încadrare în cota Warm-Up Etapa ${warmup.warmupStage} (${this.recipientCount.toLocaleString()} din ${remainingToday.toLocaleString()} disponibili azi pe ${warmup.shopDomain}).`,
-        });
+        pass(`Lista încape în ce mai poți trimite azi: ${this.num(left)}.`);
       }
     }
 
-    // Stock Guard check
-    if (this.stockCheck && !this.stockCheck.allInStock) {
-      const oos = this.stockCheck.outOfStock.map((p) => p.sku).join(', ');
-      list.push({
-        level: 'stop',
-        title: `Stock Guard: ${this.stockCheck.outOfStock.length} produs(e) din email au STOC 0 în SuppliKit (${oos}).`,
-        detail: 'Înlocuiește produsul epuizat în Studio și republică șablonul.',
-        action: { label: 'Deschide în Studio', link: editLink },
-      });
-    } else if (this.stockCheck && this.stockCheck.checkedSkus > 0) {
-      list.push({
-        level: 'passed',
-        title: `Stock Guard: toate cele ${this.stockCheck.checkedSkus} produse din email au stoc activ în SuppliKit.`,
-      });
-      if (this.stockCheck.lowStock.length > 0) {
-        const low = this.stockCheck.lowStock.map((p) => `${p.sku} (${p.stock} buc.)`).join(', ');
-        list.push({
-          level: 'look',
-          title: `Stoc redus în depozit la: ${low}.`,
-        });
-      }
+    if (template.domainId && Number(template.domainId) !== Number(this.filter.domainId)) {
+      stop(
+        `Șablonul este făcut pentru ${this.storeName(template.domainId)}, iar campania pleacă de la ${this.storeName(this.filter.domainId)}.`,
+        { label: 'Alege alt șablon', step: 'content' },
+      );
     }
 
-    // Content & Subject checks
-    const subject = (this.content?.renderedSubject || version.subject || '').trim();
-    const preheader = (this.content?.renderedPreheader || version.preheader || '').trim();
-    if (!subject) {
-      list.push({
-        level: 'stop',
-        title: 'Șablonul nu are titlu (Subiect) completat.',
-        action: { label: 'Editează în Studio', link: editLink },
-      });
-    } else if (subject.length > 78) {
-      list.push({
-        level: 'look',
-        title: 'Titlul emailului este lung (>75 caractere) și poate fi scurtat pe telefon.',
-        action: { label: 'Vezi emailul', step: 'content' },
-      });
-    } else {
-      list.push({ level: 'passed', title: 'Titlul (Subiectul) are o lungime bună pentru Inbox.' });
+    const stock = this.stockCheck;
+    if (stock?.outOfStock.length) {
+      stop(
+        stock.outOfStock.length === 1 ? 'Un produs din email nu mai e în stoc.' : `${stock.outOfStock.length} produse din email nu mai sunt în stoc.`,
+        studio,
+        stock.outOfStock.map((item) => item.title || item.sku).join(', '),
+      );
+    } else if (stock?.checkedSkus) {
+      pass(`Toate cele ${stock.checkedSkus} produse din email sunt în stoc.`);
     }
-
-    if (!preheader) {
-      list.push({
-        level: 'look',
-        title: 'Textul gri de lângă subiect (Preheader) nu este completat.',
-        action: { label: 'Editează în Studio', link: editLink },
-      });
+    if (stock?.lowStock.length) {
+      look('Stoc mic la unele produse.', undefined, stock.lowStock.map((item) => `${item.title || item.sku}: ${item.stock} buc.`).join(', '));
     }
 
     if (this.contentError) {
-      list.push({
-        level: 'stop',
-        title: 'Emailul nu a putut fi compilat pentru verificare.',
-        detail: this.contentError,
-        action: { label: 'Reîncearcă', retry: true },
-      });
+      stop('Emailul nu a putut fi verificat.', { label: 'Încearcă din nou', retry: true }, this.contentError);
     } else if (this.content) {
       for (const issue of this.content.validation.issues) {
-        list.push({
-          level: issue.severity === 'error' ? 'stop' : 'look',
-          title: issue.message,
-          action: { label: 'Deschide în Studio', link: editLink },
-        });
+        const title = ISSUE_TEXT[issue.code] || issue.message;
+        if (issue.severity === 'error') stop(title, studio);
+        else look(title, studio);
       }
-      if (this.content.validation.valid) {
-        const kb = this.content.htmlBytes
-          ? ` (${(this.content.htmlBytes / 1024).toFixed(1)} KB / 102 KB Gmail)`
-          : '';
-        list.push({
-          level: 'passed',
-          title: `HTML valid, variabile corecte și link de dezabonare prezent${kb}.`,
-        });
-      }
+      if (this.content.validation.valid) pass('Emailul are subiect, conținut valid și link de dezabonare.');
     }
-
     return list;
+  }
+
+  runCheckAction({ action }: CampaignCheck): void {
+    if (action?.confirmRisky) this.confirmRiskySegments();
+    else if (action?.limit) this.setLimit(action.limit);
+    else if (action?.step) this.goTo(action.step);
+    else this.retryChecks();
   }
 
   get problemCount(): number {
@@ -991,21 +955,53 @@ export class CampaignsComponent implements OnInit, OnDestroy {
   }
 
   stepState(step: CampaignStep): 'ok' | 'bad' | 'idle' {
-    if (step === 'audience') {
-      if (this.previewError || this.recipientCount === 0) return 'bad';
-      return this.recipientCount ? 'ok' : 'idle';
+    const { template } = this.selected!;
+    switch (step) {
+      case 'audience':
+        if (this.previewError || this.recipientCount === 0) return 'bad';
+        return this.recipientCount ? 'ok' : 'idle';
+      case 'content':
+        if (
+          this.contentError
+          || this.content?.validation.valid === false
+          || this.stockCheck?.outOfStock.length
+          || (template.domainId && Number(template.domainId) !== Number(this.filter.domainId))
+        ) {
+          return 'bad';
+        }
+        return this.content ? 'ok' : 'idle';
+      case 'check':
+        if (this.checking) return 'idle';
+        if (this.problemCount) return 'bad';
+        return this.locked ? 'ok' : 'idle';
+      case 'launch':
+        return this.selected?.dryRunAt || this.selected?.sentCount ? 'ok' : 'idle';
     }
-    if (step === 'content') {
-      if (this.contentError || (this.content && !this.content.validation.valid)) return 'bad';
-      if (this.stockCheck && !this.stockCheck.allInStock) return 'bad';
-      return this.content ? 'ok' : 'idle';
+  }
+
+  stepNote(step: CampaignStep): string {
+    const campaign = this.selected!;
+    switch (step) {
+      case 'audience':
+        if (this.needsSegment) return 'Alege un segment';
+        if (this.recipientCount === null) return this.previewError ? 'Nu s-au putut număra' : 'Se numără';
+        return `${this.num(this.recipientCount)} destinatari`;
+      case 'content':
+        return campaign.template.name;
+      case 'check':
+        if (this.checking) return 'Se verifică';
+        if (this.problemCount) return `${this.problemCount} de rezolvat`;
+        return this.locked ? 'Listă confirmată' : 'Gata de confirmat';
+      case 'launch':
+        if (campaign.sentCount) return 'Trimisă';
+        return campaign.dryRunAt ? 'Probă făcută' : 'Fără probă încă';
     }
-    if (step === 'check') {
-      if (this.checking) return 'idle';
-      if (this.problemCount) return 'bad';
-      return this.locked ? 'ok' : 'idle';
-    }
-    return this.selected?.dryRunAt || this.selected?.scheduledAt ? 'ok' : 'idle';
+  }
+
+  statusTone(status: string): string {
+    if (status === 'paused' || status === 'cancelled') return 'ui-badge--danger';
+    if (status === 'scheduled' || status === 'sending') return 'ui-badge--warning';
+    return status === 'ready' || status === 'completed' ? 'ui-badge--success' : 'ui-badge--muted';
   }
 
   statusLabel(value: string): string {
@@ -1014,19 +1010,19 @@ export class CampaignsComponent implements OnInit, OnDestroy {
       ready: 'Pregătită',
       scheduled: 'Programată',
       sending: 'În trimitere',
-      paused: 'Pauză (Protecție)',
-      completed: 'Finalizată',
+      paused: 'Oprită',
+      completed: 'Trimisă',
       cancelled: 'Anulată',
-      consented: 'Consimțământ bifat',
-      existing_customer_basis: 'Client existent (comandă)',
-      unknown: 'Client din comenzi',
+      consented: 'Acord explicit',
+      existing_customer_basis: 'Client existent',
+      unknown: 'Necunoscut',
       eligible: 'Eligibil',
-      simulated: 'Verificat (Simulare)',
-      suppressed: 'Oprit automat',
+      simulated: 'Trecut de probă',
+      suppressed: 'Oprit',
       sent: 'Trimis',
       delivered: 'Livrat',
-      bounced: 'Hard Bounce',
-      complained: 'Raportat Spam',
+      bounced: 'Adresă respinsă',
+      complained: 'Reclamat ca spam',
       unsubscribed: 'Dezabonat',
     };
     return (
@@ -1035,21 +1031,15 @@ export class CampaignsComponent implements OnInit, OnDestroy {
     );
   }
 
-  maxHourActivity(): number {
-    if (!this.opensByHour?.hours?.length) return 1;
-    return Math.max(
-      1,
-      ...this.opensByHour.hours.map((h) => h.opens + h.clicks),
-    );
-  }
-
   private openFromUrl(): void {
     if (!this.loaded) return;
     const params = this.route.snapshot.queryParamMap;
     const id = Number(params.get('campaign'));
+    this.homeTab = params.get('tab') === 'segments' ? 'segments' : 'campaigns';
     const requestedStep = params.get('step') as CampaignStep;
     this.step = this.steps.includes(requestedStep) ? requestedStep : 'audience';
 
+    if (Number(this.selected?.id || 0) !== id) this.flushDraft();
     if (!id) {
       this.stopRequests();
       this.selected = null;
@@ -1059,7 +1049,7 @@ export class CampaignsComponent implements OnInit, OnDestroy {
     const campaign = this.campaigns.find((item) => Number(item.id) === id);
     if (!campaign) {
       this.selected = null;
-      this.errorMessage = 'Campania selectată nu a fost găsită.';
+      this.errorMessage = 'Campania nu a fost găsită.';
       return;
     }
     if (Number(this.selected?.id) === Number(campaign.id)) return;
@@ -1068,14 +1058,15 @@ export class CampaignsComponent implements OnInit, OnDestroy {
     this.clearMessages();
     this.selected = campaign;
     this.filter = this.readFilter(campaign);
+    this.audienceMode = this.filter.includeSegmentIds?.length ? 'segments' : 'all';
+    this.excludeOn = Boolean(this.filter.excludeSegmentIds?.length);
+    this.segmentSearch = '';
+    this.revealChosenBatches();
     this.preview = null;
     this.previewError = '';
     this.recipients = [];
     this.resultsReport = null;
     this.stockCheck = null;
-    this.deliveryBatchSize = campaign.batchSize || 100;
-    this.deliveryIntervalSec = campaign.batchIntervalSeconds || 60;
-    this.initDefaultScheduleTime();
 
     this.loadContent(campaign);
     this.loadOpensByHour(Number(this.filter.domainId || campaign.domainId || 1));
@@ -1087,19 +1078,12 @@ export class CampaignsComponent implements OnInit, OnDestroy {
     }
   }
 
-  private initDefaultScheduleTime(): void {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    tomorrow.setHours(10, 0, 0, 0);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    this.scheduleDateTimeLocal = `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}T10:00`;
-  }
-
   private loadContent(campaign: MarketingCampaign): void {
     this.contentSub?.unsubscribe();
     this.content = null;
     this.contentHtml = null;
     this.contentError = '';
+    this.stockCheck = null;
     const version = campaign.templateVersion;
 
     this.templatesService
@@ -1172,7 +1156,7 @@ export class CampaignsComponent implements OnInit, OnDestroy {
   }
 
   private replaceCampaign(campaign: MarketingCampaign): void {
-    this.selected = campaign;
+    if (Number(this.selected?.id) === Number(campaign.id)) this.selected = campaign;
     this.campaigns = this.campaigns.map((item) =>
       Number(item.id) === Number(campaign.id) ? campaign : item,
     );
@@ -1214,8 +1198,8 @@ export class CampaignsComponent implements OnInit, OnDestroy {
     };
   }
 
-  private get filterLimit(): number {
-    return Math.min(10000, Math.max(1, Math.trunc(Number(this.filter.limit) || 500)));
+  get filterLimit(): number {
+    return Math.min(MAX_RECIPIENTS, Math.max(1, Math.trunc(Number(this.filter.limit) || 500)));
   }
 
   private cleanFilter(): MarketingAudienceFilter {
@@ -1270,27 +1254,12 @@ export class CampaignsComponent implements OnInit, OnDestroy {
   private clearMessages(): void {
     this.errorMessage = '';
     this.successMessage = '';
+    this.draftError = '';
   }
 
   private apiMessage(error: any, fallback: string): string {
     const message = error?.error?.message;
     if (Array.isArray(message)) return message.join(' ');
     return typeof message === 'string' && message.trim() ? message : fallback;
-  }
-
-  private attachLightDismiss(dialog: HTMLDialogElement): void {
-    if ('closedBy' in HTMLDialogElement.prototype) return;
-    if ((dialog as any).__mwgFallbackAttached) return;
-    (dialog as any).__mwgFallbackAttached = true;
-    dialog.addEventListener('click', (event: MouseEvent) => {
-      if (event.target !== dialog) return;
-      const rect = dialog.getBoundingClientRect();
-      const inside =
-        rect.top <= event.clientY
-        && event.clientY <= rect.top + rect.height
-        && rect.left <= event.clientX
-        && event.clientX <= rect.left + rect.width;
-      if (!inside) dialog.close();
-    });
   }
 }

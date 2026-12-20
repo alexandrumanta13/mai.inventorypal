@@ -1,65 +1,130 @@
-import { CommonModule } from '@angular/common';
-import { Component, ElementRef, OnInit, ViewChild } from '@angular/core';
+import { CommonModule, registerLocaleData } from '@angular/common';
+import localeRo from '@angular/common/locales/ro';
+import { Component, ElementRef, LOCALE_ID, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { Subscription } from 'rxjs';
 import {
   MarketingTemplate,
   MarketingTemplatesService,
   StoreBrandKit,
+  SuppliKitCatalogProduct,
 } from '../../../services/marketing-templates.service';
-import { DEFAULT_BRAND_KITS } from '../template-editor/studio-compiler.model';
+import { checkEmail } from '../template-editor/email-checks';
+import { EmailCanvasComponent } from '../template-editor/email-canvas.component';
+import {
+  compileStudioDocumentToMjml,
+  DEFAULT_BRAND_KITS,
+  isStudioDocument,
+  StudioDocument,
+} from '../template-editor/studio-compiler.model';
+import {
+  buildStarter,
+  STARTER_CATEGORIES,
+  StarterCategory,
+  TEMPLATE_STARTERS,
+  TemplateStarter,
+} from './template-starters';
+
+registerLocaleData(localeRo);
+
+interface Model {
+  starter: TemplateStarter;
+  doc: StudioDocument;
+}
 
 @Component({
   selector: 'app-template-library',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [CommonModule, FormsModule, RouterLink, EmailCanvasComponent],
+  providers: [{ provide: LOCALE_ID, useValue: 'ro' }],
   templateUrl: './template-library.component.html',
   styleUrl: './template-library.component.scss',
 })
-export class TemplateLibraryComponent implements OnInit {
-  @ViewChild('createDialog') createDialogRef?: ElementRef<HTMLDialogElement>;
-  @ViewChild('cloneDialog') cloneDialogRef?: ElementRef<HTMLDialogElement>;
+export class TemplateLibraryComponent implements OnInit, OnDestroy {
+  @ViewChild('previewDialog') private previewDialogRef?: ElementRef<HTMLDialogElement>;
+  @ViewChild('cloneDialog') private cloneDialogRef?: ElementRef<HTMLDialogElement>;
+
+  readonly categories = STARTER_CATEGORIES;
+  readonly starterCount = TEMPLATE_STARTERS.length;
+
+  tab: 'mine' | 'models' = 'mine';
+  brandKits: StoreBrandKit[] = [...DEFAULT_BRAND_KITS];
+  errorMessage = '';
+  dialogError = '';
 
   templates: MarketingTemplate[] = [];
-  brandKits: StoreBrandKit[] = [...DEFAULT_BRAND_KITS];
-  selectedStoreFilter = 0; // 0 = all stores
   loading = true;
-  creating = false;
-  cloning = false;
+  storeFilter = 0;
 
-  newTemplateName = '';
-  newTemplateDomainId = 1;
+  modelStoreId = Number(DEFAULT_BRAND_KITS[0].domainId);
+  category: StarterCategory | '' = '';
+  models: Model[] = [];
+  /** The shop did not answer, so models are shown without its products. */
+  withoutProducts = false;
+
+  picked: Model | null = null;
+  pickedName = '';
+  previewMobile = false;
+  creating = false;
 
   cloneSource: MarketingTemplate | null = null;
   cloneTargetDomainId = 2;
   cloneName = '';
+  cloning = false;
 
-  errorMessage = '';
+  private readonly docs = new WeakMap<MarketingTemplate, StudioDocument | null>();
+  private readonly htmls = new WeakMap<MarketingTemplate, SafeHtml>();
+  private routeSub?: Subscription;
+  private catalogSub?: Subscription;
 
   constructor(
     private readonly templatesService: MarketingTemplatesService,
+    private readonly route: ActivatedRoute,
     private readonly router: Router,
+    private readonly sanitizer: DomSanitizer,
   ) {}
 
   ngOnInit(): void {
+    this.routeSub = this.route.queryParamMap.subscribe((params) => {
+      this.tab = params.get('tab') === 'models' ? 'models' : 'mine';
+      if (this.tab === 'models' && !this.models.length) this.loadModels();
+    });
     this.templatesService.listBrandKits().subscribe({
       next: (kits) => {
-        if (kits?.length) this.brandKits = kits;
+        if (!kits?.length) return;
+        this.brandKits = kits;
+        if (this.models.length) this.loadModels();
       },
+      error: () => undefined,
     });
     this.loadTemplates();
   }
 
-  get filteredTemplates(): MarketingTemplate[] {
-    if (!this.selectedStoreFilter) return this.templates;
-    return this.templates.filter(
-      (tpl) => Number(tpl.domainId || 1) === Number(this.selectedStoreFilter),
+  ngOnDestroy(): void {
+    this.routeSub?.unsubscribe();
+    this.catalogSub?.unsubscribe();
+  }
+
+  openTab(tab: 'mine' | 'models'): void {
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { tab: tab === 'models' ? tab : null },
+    });
+  }
+
+  kitFor(domainId?: number | null): StoreBrandKit {
+    return (
+      this.brandKits.find((kit) => Number(kit.domainId) === Number(domainId || 1)) || this.brandKits[0]
     );
   }
 
-  brandKitFor(domainId?: number | null): StoreBrandKit {
-    const id = Number(domainId || 1);
-    return this.brandKits.find((kit) => kit.domainId === id) || this.brandKits[0];
+  // ---- My emails ----
+
+  get visibleTemplates(): MarketingTemplate[] {
+    if (!this.storeFilter) return this.templates;
+    return this.templates.filter((t) => Number(t.domainId || 1) === Number(this.storeFilter));
   }
 
   loadTemplates(): void {
@@ -71,113 +136,164 @@ export class TemplateLibraryComponent implements OnInit {
         this.loading = false;
       },
       error: () => {
-        this.errorMessage = 'Biblioteca de template-uri nu a putut fi încărcată.';
+        this.errorMessage = 'Emailurile tale nu au putut fi încărcate.';
         this.loading = false;
       },
     });
   }
 
-  openCreateModal(): void {
-    this.newTemplateName = '';
-    this.newTemplateDomainId = this.selectedStoreFilter || this.brandKits[0]?.domainId || 1;
-    const dialog = this.createDialogRef?.nativeElement;
-    if (dialog && !dialog.open) {
-      this.attachLightDismissFallback(dialog);
-      dialog.showModal();
+  docOf(template: MarketingTemplate): StudioDocument | null {
+    if (!this.docs.has(template)) {
+      this.docs.set(template, isStudioDocument(template.builderProject) ? template.builderProject : null);
+    }
+    return this.docs.get(template) ?? null;
+  }
+
+  /** Code-only templates are shown from their compiled HTML, in an iframe where nothing can run. */
+  htmlOf(template: MarketingTemplate): SafeHtml {
+    let html = this.htmls.get(template);
+    if (!html) {
+      html = this.sanitizer.bypassSecurityTrustHtml(template.compiledHtml || '');
+      this.htmls.set(template, html);
+    }
+    return html;
+  }
+
+  statusLabel(template: MarketingTemplate): string {
+    if (template.status === 'archived') return 'Arhivat';
+    return template.currentVersion ? `Publicat, versiunea ${template.currentVersion}` : 'Nepublicat';
+  }
+
+  // ---- Models ----
+
+  get modelKit(): StoreBrandKit {
+    return this.kitFor(this.modelStoreId);
+  }
+
+  get visibleModels(): Model[] {
+    return this.category
+      ? this.models.filter((model) => model.starter.category === this.category)
+      : this.models;
+  }
+
+  loadModels(): void {
+    const kit = this.modelKit;
+    this.buildModels([]);
+    this.catalogSub?.unsubscribe();
+    this.catalogSub = this.templatesService
+      .searchCatalogProducts({ domainId: kit.domainId, inStockOnly: true, limit: 60 })
+      .subscribe({
+        next: (res) => {
+          this.withoutProducts = !res.configured || !res.data?.length;
+          this.buildModels(res.data || []);
+        },
+        error: () => (this.withoutProducts = true),
+      });
+  }
+
+  private buildModels(catalog: SuppliKitCatalogProduct[]): void {
+    this.models = TEMPLATE_STARTERS.map((starter) => ({
+      starter,
+      doc: buildStarter(starter, this.modelKit, catalog),
+    }));
+    if (this.picked) {
+      const id = this.picked.starter.id;
+      this.picked = this.models.find((model) => model.starter.id === id) || null;
     }
   }
 
-  closeCreateModal(): void {
-    this.createDialogRef?.nativeElement?.close();
+  openModel(model: Model): void {
+    this.picked = model;
+    this.pickedName = `${model.starter.name}, ${new Date().toLocaleDateString('ro-RO', { day: 'numeric', month: 'long' })}`;
+    this.previewMobile = false;
+    this.dialogError = '';
+    setTimeout(() => this.previewDialogRef?.nativeElement.showModal());
   }
 
-  createTemplate(): void {
-    const name = this.newTemplateName.trim();
-    if (!name || this.creating) return;
+  /** What is left to write before this model can be published. */
+  get pickedTodo(): string[] {
+    if (!this.picked) return [];
+    const { doc, starter } = this.picked;
+    return checkEmail({ doc, subject: starter.subject, preheader: starter.preheader, live: null })
+      .filter((check) => check.level === 'error')
+      .map((check) => check.text.replace(/^De completat: \[completeaz[ăa]: (.*)\]$/, 'De completat: $1'));
+  }
 
+  createFromModel(): void {
+    const name = this.pickedName.trim();
+    if (!this.picked || !name || this.creating) return;
+    const { starter } = this.picked;
+    const kit = this.modelKit;
+    const doc: StudioDocument = JSON.parse(JSON.stringify(this.picked.doc));
     this.creating = true;
-    this.templatesService.create(name, Number(this.newTemplateDomainId || 1)).subscribe({
-      next: (template) => {
-        this.creating = false;
-        this.closeCreateModal();
-        this.newTemplateName = '';
-        void this.router.navigate(['/marketing/templates', template.id, 'edit']);
-      },
-      error: () => {
-        this.errorMessage = 'Template-ul nu a putut fi creat.';
-        this.creating = false;
-      },
-    });
+    this.dialogError = '';
+    this.templatesService
+      .create({
+        name,
+        domainId: Number(kit.domainId),
+        subject: starter.subject,
+        preheader: starter.preheader,
+        builderProject: doc as unknown as Record<string, unknown>,
+        mjmlSource: compileStudioDocumentToMjml(doc, kit, {
+          title: starter.subject,
+          preheader: starter.preheader,
+        }).trim(),
+      })
+      .subscribe({
+        next: (template) => {
+          this.creating = false;
+          this.close('preview');
+          void this.router.navigate(['/marketing/templates', template.id, 'edit']);
+        },
+        error: () => {
+          this.creating = false;
+          this.dialogError = 'Emailul nu a putut fi creat. Încearcă din nou.';
+        },
+      });
   }
 
-  openCloneModal(template: MarketingTemplate): void {
+  // ---- Copy to another store ----
+
+  openClone(template: MarketingTemplate): void {
     this.cloneSource = template;
-    const sourceDomain = Number(template.domainId || 1);
-    const otherKit =
-      this.brandKits.find((kit) => kit.domainId !== sourceDomain) || this.brandKits[0];
-    this.cloneTargetDomainId = otherKit.domainId;
-    this.cloneName = `${template.name} — ${otherKit.shopName}`;
-    const dialog = this.cloneDialogRef?.nativeElement;
-    if (dialog && !dialog.open) {
-      this.attachLightDismissFallback(dialog);
-      dialog.showModal();
-    }
+    const other =
+      this.brandKits.find((kit) => Number(kit.domainId) !== Number(template.domainId || 1)) ||
+      this.brandKits[0];
+    this.setCloneTarget(other.domainId);
+    this.dialogError = '';
+    this.cloneDialogRef?.nativeElement.showModal();
   }
 
-  onCloneStoreChange(): void {
-    if (!this.cloneSource) return;
-    const kit = this.brandKitFor(this.cloneTargetDomainId);
-    const baseName = this.cloneSource.name.split(' — ')[0].trim();
-    this.cloneName = `${baseName} — ${kit.shopName}`;
-  }
-
-  closeCloneModal(): void {
-    this.cloneDialogRef?.nativeElement?.close();
+  setCloneTarget(domainId: number): void {
+    this.cloneTargetDomainId = Number(domainId);
+    const baseName = (this.cloneSource?.name || '').split(' — ')[0].trim();
+    this.cloneName = `${baseName} — ${this.kitFor(domainId).shopName}`.slice(0, 180);
   }
 
   confirmClone(): void {
     if (!this.cloneSource || this.cloning) return;
     this.cloning = true;
+    this.dialogError = '';
     this.templatesService
-      .cloneToStore(this.cloneSource.id, Number(this.cloneTargetDomainId), this.cloneName)
+      .cloneToStore(this.cloneSource.id, this.cloneTargetDomainId, this.cloneName)
       .subscribe({
         next: (cloned) => {
           this.cloning = false;
-          this.closeCloneModal();
+          this.close('clone');
           void this.router.navigate(['/marketing/templates', cloned.id, 'edit']);
         },
         error: () => {
           this.cloning = false;
-          this.errorMessage = 'Clonarea pe magazinul selectat a eșuat.';
+          this.dialogError = 'Copia nu a putut fi făcută. Încearcă din nou.';
         },
       });
   }
 
-  statusLabel(template: MarketingTemplate): string {
-    if (template.status === 'active') return `Publicat v${template.currentVersion}`;
-    if (template.status === 'archived') return 'Arhivat';
-    return 'Ciornă';
+  close(name: 'preview' | 'clone'): void {
+    (name === 'preview' ? this.previewDialogRef : this.cloneDialogRef)?.nativeElement.close();
   }
 
-  isStudioTemplate(template: MarketingTemplate): boolean {
-    return Boolean(
-      template.builderProject && (template.builderProject as any).studioVersion === 1,
-    );
-  }
-
-  private attachLightDismissFallback(dialog: HTMLDialogElement): void {
-    if ('closedBy' in HTMLDialogElement.prototype) return;
-    if ((dialog as any).__mwgFallbackAttached) return;
-    (dialog as any).__mwgFallbackAttached = true;
-    dialog.addEventListener('click', (event: MouseEvent) => {
-      if (event.target !== dialog) return;
-      const rect = dialog.getBoundingClientRect();
-      const inside =
-        rect.top <= event.clientY
-        && event.clientY <= rect.top + rect.height
-        && rect.left <= event.clientX
-        && event.clientX <= rect.left + rect.width;
-      if (!inside) dialog.close();
-    });
+  onBackdrop(event: MouseEvent): void {
+    if (event.target === event.currentTarget) (event.currentTarget as HTMLDialogElement).close();
   }
 }

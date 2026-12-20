@@ -1,1186 +1,640 @@
 <section class="studio">
-  <header class="studio__topbar">
-    <div class="studio__identity">
-      <a class="studio__back" routerLink="/marketing/templates" aria-label="Înapoi la template-uri" title="Înapoi la template-uri">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"></path></svg>
-      </a>
-      @if (template) {
-        <div class="studio__title-group">
-          <input
-            class="studio__name-input"
-            type="text"
-            maxlength="180"
-            [(ngModel)]="template.name"
-            (ngModelChange)="markDirty()"
-            aria-label="Nume template"
-          />
-          <div class="studio__badges">
-            <span class="studio__badge">
-              <span class="studio__dot" [style.background]="currentBrandKit.primaryColor"></span>
-              {{ currentBrandKit.shopName }}
-            </span>
-            <span class="studio__badge">
-              {{ template.status === 'active' ? 'Publicat v' + template.currentVersion : 'Ciornă' }}
-            </span>
-            <span class="studio__save" [class.is-conflict]="saveState === 'conflict'">
-              @switch (saveState) {
-                @case ('saving') { Se salvează... }
-                @case ('unsaved') { Nesalvat }
-                @case ('conflict') { Conflict sesiune }
-                @default { Salvat }
-              }
-            </span>
-          </div>
-        </div>
-      }
-    </div>
+  <header class="bar">
+    <a class="ui-icon-button" routerLink="/marketing/templates" aria-label="Înapoi la șabloane" title="Înapoi la șabloane">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" /></svg>
+    </a>
 
-    <div class="studio__meters">
-      <span
-        class="studio__meter"
-        [class.is-warn]="effectiveClippingStatus === 'warning'"
-        [class.is-danger]="effectiveClippingStatus === 'clipped'"
-        title="Gmail taie mesajele HTML care depășesc 102 KB"
-      >
-        Gmail: {{ gmailSizeKb }} / 102 KB
-      </span>
-
-      @if (stockCheck && stockCheck.checkedSkus > 0) {
-        <span
-          class="studio__meter"
-          [class.is-ok]="stockCheck.allInStock"
-          [class.is-danger]="!stockCheck.allInStock"
-          title="Verificare stoc live în depozitul SuppliKit"
-        >
-          @if (stockCheck.allInStock) {
-            Stoc OK ({{ stockCheck.checkedSkus }} SKU)
+    @if (template) {
+      <div class="bar__name">
+        <input type="text" maxlength="180" [(ngModel)]="template.name" (ngModelChange)="markDirty()" aria-label="Numele șablonului" />
+        <span class="bar__state" role="status" [class.is-bad]="saveState === 'failed' || saveState === 'conflict'">
+          @if (saveState === 'failed') {
+            Nesalvat
+          } @else if (saveState === 'conflict') {
+            Modificat în altă fereastră
+          } @else if (saveState === 'saving' || dirty) {
+            Se salvează…
+          } @else if (savedAt) {
+            Salvat la {{ savedAt | date: 'HH:mm' }}
           } @else {
-            ⚠ {{ stockCheck.outOfStock.length }} SKU fără stoc!
+            Salvat
           }
+          ·
+          {{ template.currentVersion ? 'publicat, versiunea ' + template.currentVersion : 'nepublicat' }}
         </span>
-      }
-    </div>
+      </div>
 
-    <div class="studio__actions">
-      <button
-        class="ui-button"
-        type="button"
-        (click)="undo()"
-        [disabled]="loading || !undoStack.length"
-        title="Anulează ultima modificare (Cmd/Ctrl + Z)"
-      >
-        ↶ Undo
-      </button>
-      <button
-        class="ui-button"
-        type="button"
-        (click)="redo()"
-        [disabled]="loading || !redoStack.length"
-        title="Refă modificarea (Cmd/Ctrl + Shift + Z)"
-      >
-        ↷ Redo
-      </button>
-      <button class="ui-button" type="button" (click)="openAssets()" [disabled]="loading">
-        Imagini
-      </button>
-      <button class="ui-button" type="button" (click)="openCloneModal()" [disabled]="loading" title="Clonează și adaptează produsele pe alt magazin">
-        Clonează pe alt magazin
-      </button>
-      <button class="ui-button" type="button" (click)="openTestSend()" [disabled]="loading || dirty || saving">
-        Email de test
-      </button>
-      <button class="ui-button" type="button" (click)="save()" [disabled]="loading || saving || !dirty">
-        {{ saving ? 'Salvare...' : 'Salvează' }}
-      </button>
-      <button class="ui-button ui-button--primary" type="button" (click)="publish()" [disabled]="loading || publishing || dirty">
-        {{ publishing ? 'Publicare...' : 'Publică' }}
-      </button>
-    </div>
-  </header>
+      <div class="bar__group">
+        <button class="ui-icon-button" type="button" (click)="undo()" [disabled]="!undoStack.length" aria-label="Anulează ultima modificare" title="Anulează (Ctrl sau Cmd + Z)">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5 4 9l4 4M4 9h10a6 6 0 0 1 0 12h-3" /></svg>
+        </button>
+        <button class="ui-icon-button" type="button" (click)="redo()" [disabled]="!redoStack.length" aria-label="Refă modificarea" title="Refă (Ctrl sau Cmd + Shift + Z)">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 5 4 4-4 4M20 9H10a6 6 0 0 0 0 12h3" /></svg>
+        </button>
+      </div>
 
-  @if (message || errorMessage) {
-    <div class="studio__banner" [class.is-error]="errorMessage">
-      {{ errorMessage || message }}
-    </div>
-  }
+      <div class="seg" role="group" aria-label="Ce vezi">
+        <button type="button" [attr.aria-pressed]="view !== 'preview'" (click)="setView('edit')">{{ studioDoc ? 'Editare' : 'Cod' }}</button>
+        <button type="button" [attr.aria-pressed]="view === 'preview'" (click)="setView('preview')">Cum ajunge la client</button>
+      </div>
 
-  @if (template) {
-    <app-inbox-envelope
-      #inboxEnvelope
-      [subject]="template.subject"
-      [preheader]="template.preheader"
-      [brandKit]="currentBrandKit"
-      [mergeTags]="mergeTags"
-      (subjectChange)="onEnvelopeSubjectChange($event)"
-      (preheaderChange)="onEnvelopePreheaderChange($event)"
-      (openEmojiFor)="openEmojiForEnvelope($event)"
-    ></app-inbox-envelope>
-
-    @if (validation?.issues?.length) {
-      <div class="studio__issues" aria-live="polite">
-        @for (issue of validation!.issues; track issue.code + issue.field + (issue.token || '')) {
-          <span class="studio__issue" [class.is-error]="issue.severity === 'error'">
-            {{ issue.message }}
-          </span>
-        }
+      <div class="bar__group bar__group--end">
+        <details class="menu" #more>
+          <summary class="ui-button">Mai multe</summary>
+          <div (click)="more.open = false">
+            <button type="button" (click)="openClone()">Copiază pe alt magazin</button>
+            @if (studioDoc) {
+              <button type="button" (click)="setView('code')">Vezi codul emailului</button>
+            } @else {
+              <button type="button" (click)="askBlocks()">Treci la editarea pe blocuri</button>
+            }
+          </div>
+        </details>
+        <button class="ui-button" type="button" (click)="openTestSend()">Trimite un test</button>
+        <button class="ui-button ui-button--primary" type="button" (click)="openPublish()">Publică</button>
       </div>
     }
+  </header>
+
+  @if (errorMessage) {
+    <div class="studio__error" role="alert">
+      <span>{{ errorMessage }}</span>
+      @if (saveState === 'failed') {
+        <button class="ui-button ui-button--sm" type="button" (click)="save()">Salvează din nou</button>
+      }
+    </div>
   }
 
   @if (loading) {
-    <div class="studio__loading">Se încarcă Studio-ul Vizual...</div>
+    <div class="ui-loading"><div><div class="ui-spinner"></div>Se deschide șablonul…</div></div>
   } @else if (template) {
-    <div class="studio__body">
-      <!-- LEFT RAIL: Store Brand Kit + Block Palette + Outline -->
-      <aside class="studio__left">
-        <section class="studio__panel">
-          <h2>Magazin & Brand Kit</h2>
-          <div class="studio__field">
-            <label for="studio-active-store">Magazin activ</label>
-            <select
-              id="studio-active-store"
-              class="ui-select"
-              [ngModel]="currentBrandKit.domainId"
-              (ngModelChange)="onStoreBrandChange(+$event)"
-            >
+    <div class="panes" role="group" aria-label="Zona afișată">
+      @if (studioDoc) {
+        <button type="button" [attr.aria-pressed]="pane === 'outline'" (click)="pane = 'outline'">Structură</button>
+      }
+      <button type="button" [attr.aria-pressed]="pane === 'stage'" (click)="pane = 'stage'">Email</button>
+      <button type="button" [attr.aria-pressed]="pane === 'panel'" (click)="pane = 'panel'">Setări</button>
+    </div>
+
+    <div class="studio__body" [attr.data-pane]="pane" [class.has-outline]="studioDoc">
+      @if (studioDoc) {
+        <nav class="structure" aria-label="Structura emailului">
+          <ol>
+            @for (block of studioDoc.blocks; track block.id; let i = $index) {
+              <li
+                [attr.draggable]="!isFixed(block.type)"
+                [class.is-over]="dragOverBlockIdx === i && dragBlockIdx !== i"
+                (dragstart)="onBlockDragStart(i, $event)"
+                (dragover)="onBlockDragOver(i, $event)"
+                (drop)="onBlockDrop(i, $event)"
+                (dragend)="onBlockDragEnd()"
+              >
+                <button type="button" [attr.aria-current]="selectedBlockId === block.id && panel === 'block' ? 'true' : null" (click)="selectBlock(block.id, true)">
+                  <strong>{{ blockTypeLabel(block.type) }}</strong>
+                  @if (blockSummary(block); as summary) {
+                    <span>{{ summary }}</span>
+                  }
+                </button>
+              </li>
+            }
+          </ol>
+          <button class="ui-button" type="button" (click)="openAddAfterSelected()">Adaugă un bloc</button>
+          <p class="hint">Trage un rând ca să îi schimbi locul.</p>
+        </nav>
+      }
+
+      <div class="stage">
+        @if (view === 'code') {
+          <div class="code">
+            <p>
+              @if (studioDoc) {
+                Codul este generat din blocuri și se vede aici doar ca să îl poți citi sau copia.
+                <button class="ui-button ui-button--sm" type="button" (click)="askCodeOnly()">Modifică direct codul</button>
+                <button class="ui-button ui-button--sm" type="button" (click)="setView('edit')">Înapoi la editare</button>
+              } @else {
+                Acest șablon este scris direct în cod MJML.
+              }
+            </p>
+            <textarea [(ngModel)]="rawMjmlDraft" (ngModelChange)="markDirty()" [readonly]="!!studioDoc" spellcheck="false" aria-label="Codul MJML al emailului"></textarea>
+          </div>
+        } @else {
+          <div class="seg stage__size" role="group" aria-label="Mărimea ecranului">
+            <button type="button" [attr.aria-pressed]="!mobile" (click)="mobile = false">Calculator</button>
+            <button type="button" [attr.aria-pressed]="mobile" (click)="mobile = true">Telefon</button>
+          </div>
+          @if (view === 'preview') {
+            <div class="real" [class.is-mobile]="mobile" [attr.aria-busy]="compiling">
+              <p><strong>{{ previewSubject }}</strong> {{ previewPreheader }}</p>
+              @if (compiling) {
+                <div class="ui-loading">Se generează emailul…</div>
+              } @else {
+                <iframe title="Emailul așa cum ajunge la client" sandbox="" [srcdoc]="previewHtml"></iframe>
+              }
+            </div>
+          } @else if (studioDoc) {
+            <app-email-canvas
+              [doc]="studioDoc"
+              [kit]="currentBrandKit"
+              [mobile]="mobile"
+              [editable]="true"
+              [selectedId]="selectedBlockId"
+              [blockLabel]="labelOf"
+              [stockOf]="stockOf"
+              (selectBlock)="selectBlock($event)"
+              (edited)="markDirty()"
+              (action)="onBlockAction($event.index, $event.action)"
+              (pickProducts)="openProductPicker($event)"
+              (pickImage)="openAssets($event)"
+            ></app-email-canvas>
+          }
+        }
+      </div>
+
+      <aside class="panel" aria-label="Setări">
+        @if (studioDoc) {
+          <div class="seg panel__tabs" role="group" aria-label="Ce setezi">
+            <button type="button" [attr.aria-pressed]="panel === 'block'" (click)="panel = 'block'">Blocul ales</button>
+            <button type="button" [attr.aria-pressed]="panel === 'email'" (click)="panel = 'email'">Tot emailul</button>
+          </div>
+        }
+
+        @if (panel === 'email' || !studioDoc) {
+          <app-inbox-envelope
+            #inboxEnvelope
+            [subject]="template.subject"
+            [preheader]="template.preheader"
+            [brandKit]="currentBrandKit"
+            [mergeTags]="mergeTags"
+            (subjectChange)="onEnvelopeChange('subject', $event)"
+            (preheaderChange)="onEnvelopeChange('preheader', $event)"
+            (openEmojiFor)="openEmojiForEnvelope($event)"
+          ></app-inbox-envelope>
+
+          <div class="f">
+            <label for="studio-store">Magazin</label>
+            <select id="studio-store" class="ui-select" [ngModel]="currentBrandKit.domainId" (ngModelChange)="onStoreBrandChange(+$event)">
               @for (kit of brandKits; track kit.domainId) {
                 <option [value]="kit.domainId">{{ kit.shopName }}</option>
               }
             </select>
-          </div>
-          <div class="studio__sender-hint">
-            <div><strong>From:</strong> {{ currentBrandKit.senderEmail }}</div>
-            <div><strong>Reply-To:</strong> {{ currentBrandKit.replyToEmail }}</div>
+            <p class="hint">Pleacă de la {{ currentBrandKit.senderEmail }}. Răspunsurile ajung la {{ currentBrandKit.replyToEmail }}.</p>
           </div>
 
           @if (studioDoc) {
-            <div class="studio__colors">
-              <label>
-                <span>Brand</span>
-                <input type="color" [(ngModel)]="studioDoc.theme.primaryColor" (ngModelChange)="markDirty()" />
-              </label>
-              <label>
-                <span>Buton CTA</span>
-                <input type="color" [(ngModel)]="studioDoc.theme.accentColor" (ngModelChange)="markDirty()" />
-              </label>
-              <label>
-                <span>Fundal</span>
-                <input type="color" [(ngModel)]="studioDoc.theme.canvasBg" (ngModelChange)="markDirty()" />
-              </label>
-              <button class="studio__link-btn" type="button" (click)="resetBrandColors()">Reset</button>
-            </div>
-
-            <label class="studio__field">
-              <span>Tag UTM campanie</span>
-              <input
-                class="ui-input"
-                type="text"
-                maxlength="60"
-                [(ngModel)]="studioDoc.utmCampaign"
-                (ngModelChange)="markDirty()"
-                placeholder="noutati-iarna"
-              />
+            <fieldset class="f">
+              <legend>Titluri</legend>
+              <div class="seg">
+                <button type="button" [attr.aria-pressed]="studioDoc.theme.headingFont !== 'serif'" (click)="studioDoc.theme.headingFont = 'sans'; markDirty()">Simple</button>
+                <button type="button" class="is-serif" [attr.aria-pressed]="studioDoc.theme.headingFont === 'serif'" (click)="studioDoc.theme.headingFont = 'serif'; markDirty()">Elegante</button>
+              </div>
+            </fieldset>
+            <fieldset class="f">
+              <legend>Culori</legend>
+              <div class="colors">
+                <label><input type="color" [(ngModel)]="studioDoc.theme.primaryColor" (ngModelChange)="markDirty()" /> Principală</label>
+                <label><input type="color" [(ngModel)]="studioDoc.theme.accentColor" (ngModelChange)="markDirty()" /> Butoane</label>
+                <label><input type="color" [(ngModel)]="studioDoc.theme.canvasBg" (ngModelChange)="markDirty()" /> Fundal</label>
+              </div>
+              <p class="hint">Culoarea textului se alege singură, ca să se citească ușor pe orice fundal.</p>
+              <button class="ui-button ui-button--sm" type="button" (click)="resetBrandColors()">Culorile magazinului</button>
+            </fieldset>
+            <label class="f">
+              <span>Numele campaniei în Google Analytics</span>
+              <input class="ui-input" type="text" maxlength="60" [(ngModel)]="studioDoc.utmCampaign" (ngModelChange)="markDirty()" />
             </label>
           }
-        </section>
-
-        @if (studioDoc) {
-          <section class="studio__panel">
-            <h2>Adaugă bloc e-commerce</h2>
-            <div class="studio__palette">
-              @for (item of blockPalette; track item.type) {
-                <button type="button" class="studio__palette-btn" (click)="addBlock(item.type)">
-                  <strong>{{ item.label }}</strong>
-                  <span>{{ item.hint }}</span>
-                </button>
-              }
-            </div>
-          </section>
-
-          <section class="studio__panel">
-            <h2>Structură email ({{ studioDoc.blocks.length }}) — trage cu mouse-ul</h2>
-            <div class="studio__outline">
-              @for (blk of studioDoc.blocks; track blk.id; let idx = $index) {
-                <div
-                  class="studio__outline-row"
-                  draggable="true"
-                  [class.is-selected]="selectedBlockId === blk.id"
-                  [class.is-drag-over]="dragOverBlockIdx === idx"
-                  (dragstart)="onBlockDragStart(idx, $event)"
-                  (dragover)="onBlockDragOver(idx, $event)"
-                  (drop)="onBlockDrop(idx, $event)"
-                  (dragend)="onBlockDragEnd()"
-                  (click)="selectBlock(blk.id)"
-                >
-                  <span><b class="studio__drag-handle">⋮⋮</b>{{ idx + 1 }}. {{ blockTypeLabel(blk.type) }}</span>
-                  <div class="studio__outline-btns">
-                    <button type="button" (click)="moveBlock(idx, -1, $event)" [disabled]="idx === 0" title="Mută sus">↑</button>
-                    <button type="button" (click)="moveBlock(idx, 1, $event)" [disabled]="idx === studioDoc.blocks.length - 1" title="Mută jos">↓</button>
-                  </div>
-                </div>
-              }
-            </div>
-          </section>
-
-          <section class="studio__panel">
-            <h2>Șabloane rapide (păstrează produsele)</h2>
-            <div class="studio__outline">
-              @for (preset of presets; track preset.id) {
-                <button
-                  type="button"
-                  class="studio__palette-btn"
-                  (click)="applyPreset(preset.id)"
-                >
-                  <strong>{{ preset.label }}</strong>
-                  <span>{{ preset.hint }}</span>
-                </button>
-              }
-            </div>
-          </section>
-        }
-      </aside>
-
-      <!-- CENTER STAGE: Mode bar + Interactive Visual Canvas / Compiled HTML Preview / Raw MJML -->
-      <main class="studio__stage">
-        <div class="studio__stage-bar">
-          <div class="studio__tabs" role="tablist">
-            <button type="button" [class.is-active]="editorView === 'studio'" (click)="switchEditorView('studio')">
-              Studio Vizual
-            </button>
-            <button type="button" [class.is-active]="editorView === 'preview'" (click)="switchEditorView('preview')">
-              {{ compiling ? 'Compilare...' : 'Previzualizare HTML' }}
-            </button>
-            <button type="button" [class.is-active]="editorView === 'mjml'" (click)="switchEditorView('mjml')">
-              Cod MJML
-            </button>
-          </div>
-
-          @if (editorView !== 'mjml') {
-            <div style="display:flex;gap:8px;align-items:center;">
-              <div class="studio__tabs" role="group" aria-label="Temă previzualizare">
-                <button type="button" [class.is-active]="!darkModePreview" (click)="darkModePreview = false">
-                  ☀ Luminos
-                </button>
-                <button type="button" [class.is-active]="darkModePreview" (click)="darkModePreview = true">
-                  🌙 Dark Mode
-                </button>
-              </div>
-              <div class="studio__tabs" role="group" aria-label="Lățime ecran">
-                <button type="button" [class.is-active]="viewportMode === 'desktop'" (click)="viewportMode = 'desktop'">
-                  Desktop 600px
-                </button>
-                <button type="button" [class.is-active]="viewportMode === 'mobile'" (click)="viewportMode = 'mobile'">
-                  Mobil 375px
-                </button>
-              </div>
-            </div>
-          }
-        </div>
-
-        @if (editorView === 'studio' && studioDoc) {
-          <div
-            class="studio__canvas-scroll"
-            [class.is-dark]="darkModePreview"
-            [style.background]="studioDoc.theme.canvasBg || currentBrandKit.canvasBg"
-          >
-            <div
-              class="studio__email-sheet"
-              [class.is-mobile]="viewportMode === 'mobile'"
-              [class.is-dark]="darkModePreview"
-              [style.color]="studioDoc.theme.textColor || currentBrandKit.textColor"
-            >
-              @for (block of studioDoc.blocks; track block.id; let idx = $index) {
-                <article
-                  class="studio__block"
-                  draggable="true"
-                  [class.is-selected]="selectedBlockId === block.id"
-                  [class.is-drag-over]="dragOverBlockIdx === idx"
-                  (dragstart)="onBlockDragStart(idx, $event)"
-                  (dragover)="onBlockDragOver(idx, $event)"
-                  (drop)="onBlockDrop(idx, $event)"
-                  (dragend)="onBlockDragEnd()"
-                  (click)="selectBlock(block.id); insertionTarget = 'content'"
-                >
-                  <div class="studio__block-toolbar">
-                    <span>⋮⋮ {{ blockTypeLabel(block.type) }}</span>
-                    <div>
-                      <button type="button" (click)="moveBlock(idx, -1, $event)" [disabled]="idx === 0" title="Mută sus">↑</button>
-                      <button type="button" (click)="moveBlock(idx, 1, $event)" [disabled]="idx === studioDoc.blocks.length - 1" title="Mută jos">↓</button>
-                      <button type="button" (click)="duplicateBlock(idx, $event)" title="Duplică">⧉</button>
-                      <button type="button" (click)="removeBlock(idx, $event)" [disabled]="studioDoc.blocks.length <= 1" title="Șterge">✕</button>
-                    </div>
-                  </div>
-
-                  @switch (block.type) {
-                    @case ('header') {
-                      @if (block.showAnnouncement && block.announcementText) {
-                        <div class="eb-announce" [style.background]="studioDoc.theme.primaryColor || currentBrandKit.primaryColor">
-                          {{ block.announcementText }}
-                        </div>
-                      }
-                      <div class="eb-header">
-                        <img
-                          [src]="block.logoUrl || currentBrandKit.logoUrl"
-                          [alt]="block.logoAlt"
-                          [style.width.px]="block.logoWidthPx || 180"
-                        />
-                      </div>
-                    }
-
-                    @case ('hero') {
-                      <div class="eb-hero" [style.text-align]="block.align">
-                        @if (block.imageUrl) {
-                          <img class="eb-hero__img" [src]="block.imageUrl" [alt]="block.imageAlt" />
-                        }
-                        @if (block.eyebrow) {
-                          <div class="eb-hero__eyebrow" [style.color]="studioDoc.theme.accentColor || currentBrandKit.accentColor">
-                            {{ block.eyebrow }}
-                          </div>
-                        }
-                        <h3>{{ block.headline }}</h3>
-                        @if (block.subheadline) {
-                          <p>{{ block.subheadline }}</p>
-                        }
-                        @if (block.ctaLabel) {
-                          <span class="eb-btn" [style.background]="studioDoc.theme.accentColor || currentBrandKit.accentColor">
-                            {{ block.ctaLabel }}
-                          </span>
-                        }
-                      </div>
-                    }
-
-                    @case ('urgency') {
-                      <div
-                        class="eb-urgency"
-                        [class.is-brand]="block.tone === 'brand'"
-                        [style.background]="block.tone === 'brand' ? (studioDoc.theme.primaryColor || currentBrandKit.primaryColor) : '#fff7ed'"
-                      >
-                        @if (block.badge) {
-                          <div class="eb-urgency__badge">{{ block.badge }}</div>
-                        }
-                        @if (block.headline) {
-                          <strong>{{ block.headline }}</strong>
-                        }
-                        @if (block.subtext) {
-                          <span>{{ block.subtext }}</span>
-                        }
-                      </div>
-                    }
-
-                    @case ('text') {
-                      <div class="eb-text" [style.text-align]="block.align">
-                        @if (block.heading) {
-                          <h4>{{ block.heading }}</h4>
-                        }
-                        <p class="eb-preline">{{ block.body }}</p>
-                        @if (block.ctaLabel) {
-                          <span class="eb-btn" [style.background]="studioDoc.theme.accentColor || currentBrandKit.accentColor">
-                            {{ block.ctaLabel }}
-                          </span>
-                        }
-                      </div>
-                    }
-
-                    @case ('products') {
-                      <div class="eb-products">
-                        @if (block.sectionTitle) {
-                          <h4>{{ block.sectionTitle }}</h4>
-                        }
-                        @if (block.sectionSubtitle) {
-                          <p class="eb-sub">{{ block.sectionSubtitle }}</p>
-                        }
-
-                        @if (!block.items.length) {
-                          <div class="eb-products__empty">
-                            <p>Niciun produs selectat încă.</p>
-                            <button class="ui-button ui-button--primary" type="button" (click)="openProductPicker(block.id); $event.stopPropagation()">
-                              + Alege produse cu stoc live din SuppliKit
-                            </button>
-                          </div>
-                        } @else {
-                          <div
-                            class="eb-products__grid"
-                            [class.cols-1]="productCols(block) === 1 || viewportMode === 'mobile'"
-                            [class.cols-2]="productCols(block) === 2 && viewportMode !== 'mobile'"
-                            [class.cols-3]="productCols(block) === 3 && viewportMode !== 'mobile'"
-                          >
-                            @for (prod of block.items; track prod.sku) {
-                              @let liveQty = productLiveStock(prod.sku, prod.stock);
-                              <article class="eb-card" [class.is-oos]="liveQty !== null && liveQty <= 0">
-                                @if (liveQty !== null) {
-                                  <span class="eb-card__stock" [class.is-oos]="liveQty <= 0">
-                                    {{ liveQty > 0 ? 'Stoc: ' + liveQty : 'STOC 0!' }}
-                                  </span>
-                                }
-                                @if (prod.imageUrl) {
-                                  <img [src]="prod.imageUrl" [alt]="prod.title" loading="lazy" />
-                                }
-                                <div>
-                                  @if (prod.customBadge) {
-                                    <span
-                                      class="eb-card__custom-badge"
-                                      [style.background]="studioDoc.theme.primaryColor || currentBrandKit.primaryColor"
-                                    >
-                                      {{ prod.customBadge }}
-                                    </span>
-                                  }
-                                  @if (block.showDiscountBadge && prod.salePrice && prod.discountPercent >= 5) {
-                                    <span class="eb-card__discount">-{{ prod.discountPercent }}%</span>
-                                  }
-                                </div>
-                                <strong>{{ prod.title }}</strong>
-                                <div class="eb-card__price">
-                                  @if (prod.salePrice && prod.salePrice < prod.regularPrice) {
-                                    <s>{{ formatRon(prod.regularPrice) }}</s>
-                                    <b class="is-sale">{{ formatRon(prod.salePrice) }}</b>
-                                  } @else {
-                                    <b>{{ formatRon(prod.regularPrice) }}</b>
-                                  }
-                                </div>
-                                <span class="eb-btn eb-btn--sm" [style.background]="studioDoc.theme.accentColor || currentBrandKit.accentColor">
-                                  {{ prod.ctaLabel || block.ctaLabel || 'Vezi produsul' }}
-                                </span>
-                              </article>
-                            }
-                          </div>
-                        }
-                      </div>
-                    }
-
-                    @case ('categories') {
-                      <div class="eb-categories">
-                        @if (block.sectionTitle) {
-                          <h4>{{ block.sectionTitle }}</h4>
-                        }
-                        <div class="eb-categories__grid" [class.is-mobile]="viewportMode === 'mobile'">
-                          @for (tile of block.items; track $index) {
-                            <div class="eb-cat-tile">
-                              <strong [style.color]="studioDoc.theme.primaryColor || currentBrandKit.primaryColor">
-                                {{ tile.label }} →
-                              </strong>
-                              <span>{{ tile.subtitle }}</span>
-                            </div>
-                          }
-                        </div>
-                      </div>
-                    }
-
-                    @case ('coupon') {
-                      <div class="eb-coupon" [style.border-color]="studioDoc.theme.accentColor || currentBrandKit.accentColor">
-                        @if (block.headline) {
-                          <strong>{{ block.headline }}</strong>
-                        }
-                        <code [style.color]="studioDoc.theme.primaryColor || currentBrandKit.primaryColor">{{ block.code }}</code>
-                        @if (block.details) {
-                          <small>{{ block.details }}</small>
-                        }
-                        @if (block.ctaLabel) {
-                          <span class="eb-btn eb-btn--sm" [style.background]="studioDoc.theme.accentColor || currentBrandKit.accentColor">
-                            {{ block.ctaLabel }}
-                          </span>
-                        }
-                      </div>
-                    }
-
-                    @case ('benefits') {
-                      <div class="eb-benefits" [class.is-mobile]="viewportMode === 'mobile'">
-                        @for (b of block.items; track $index) {
-                          <div>
-                            <strong [style.color]="studioDoc.theme.primaryColor || currentBrandKit.primaryColor">✓ {{ b.title }}</strong>
-                            <span>{{ b.subtitle }}</span>
-                          </div>
-                        }
-                      </div>
-                    }
-
-                    @case ('spacer') {
-                      <div class="eb-spacer" [style.height.px]="block.heightPx">
-                        @if (block.showDivider) {
-                          <hr />
-                        }
-                      </div>
-                    }
-
-                    @case ('footer') {
-                      <div class="eb-footer" [style.background]="studioDoc.theme.canvasBg || currentBrandKit.canvasBg">
-                        <strong>{{ currentBrandKit.shopName }}</strong>
-                        @if (block.tagline) {
-                          <p>{{ block.tagline }}</p>
-                        }
-                        @if (block.contactLine) {
-                          <p>{{ block.contactLine }}</p>
-                        }
-                        @if (block.legalNote) {
-                          <small>{{ block.legalNote }}</small>
-                        }
-                        <div class="eb-footer__links">
-                          <u>Vizitează magazinul</u> · <u>{{ block.unsubscribeLabel || 'Dezabonare' }}</u>
-                        </div>
-                      </div>
-                    }
-                  }
-                </article>
-              }
-            </div>
-          </div>
-        } @else if (editorView === 'preview') {
-          <div class="studio__preview-wrap">
-            <div class="studio__inbox-bar">
-              <strong>{{ previewSubject || template.subject || '(Fără subiect)' }}</strong>
-              <span>{{ previewPreheader || template.preheader }}</span>
-            </div>
-            <iframe
-              class="studio__iframe"
-              [class.is-mobile]="viewportMode === 'mobile'"
-              title="Previzualizare HTML compilat"
-              sandbox=""
-              [attr.srcdoc]="previewHtml"
-            ></iframe>
-          </div>
-        } @else {
-          <div class="studio__mjml-wrap">
-            <div class="studio__mjml-note">
-              <span>Sursă MJML deterministă (compatibilă cu toate campaniile existente).</span>
-              <button class="ui-button" type="button" (click)="convertToVisualStudio()">
-                Treci la Studio Vizual pe Blocuri
-              </button>
-            </div>
-            <textarea
-              class="studio__mjml-editor"
-              [(ngModel)]="rawMjmlDraft"
-              (ngModelChange)="onRawMjmlChange()"
-              spellcheck="false"
-            ></textarea>
-          </div>
-        }
-      </main>
-
-      <!-- RIGHT RAIL: Block Inspector -->
-      <aside class="studio__right">
-        @if (!studioDoc) {
-          <section class="studio__panel">
-            <h2>Mod MJML Sursă</h2>
-            <p class="studio__hint">
-              Acest template folosește cod MJML direct. Poți edita sursa sau poți inițializa Studio-ul Vizual pe Blocuri pentru {{ currentBrandKit.shopName }}.
-            </p>
-            <button class="ui-button ui-button--primary" type="button" (click)="convertToVisualStudio()">
-              Inițializează Studio pe Blocuri
-            </button>
-          </section>
         } @else if (selectedBlock; as blk) {
-          <section class="studio__panel">
-            <h2>Proprietăți: {{ blockTypeLabel(blk.type) }}</h2>
-
-            @switch (blk.type) {
-              @case ('header') {
-                <label class="studio__check">
-                  <input type="checkbox" [(ngModel)]="blk.showAnnouncement" (ngModelChange)="markDirty()" />
-                  <span>Afișează bara superioară de anunț</span>
-                </label>
-                @if (blk.showAnnouncement) {
-                  <label class="studio__field">
-                    <span>
-                      Text anunț
-                      <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'announcementText', 'Bară anunț')">😊 Emoji</button>
-                    </span>
-                    <input class="ui-input" type="text" [(ngModel)]="blk.announcementText" (ngModelChange)="markDirty()" />
-                  </label>
-                }
-                <label class="studio__field">
-                  <span>URL Logo (PNG recomandat pentru Gmail)</span>
-                  <input class="ui-input" type="url" [(ngModel)]="blk.logoUrl" (ngModelChange)="markDirty()" />
-                </label>
-                <div class="studio__inline-btns">
-                  <button class="ui-button" type="button" (click)="openAssets(blk.id)">Alege imagine</button>
-                  <button class="ui-button" type="button" (click)="blk.logoUrl = currentBrandKit.logoUrl; markDirty()">
-                    Logo Brand Kit
-                  </button>
-                </div>
-                <label class="studio__field">
-                  <span>Lățime logo ({{ blk.logoWidthPx }} px)</span>
-                  <input type="range" min="100" max="260" [(ngModel)]="blk.logoWidthPx" (ngModelChange)="markDirty()" />
-                </label>
-                <label class="studio__field">
-                  <span>Link la click pe logo</span>
-                  <input class="ui-input" type="url" [(ngModel)]="blk.shopUrl" (ngModelChange)="markDirty()" />
-                </label>
+          <h2>{{ blockTypeLabel(blk.type) }}</h2>
+          @switch (blk.type) {
+            @case ('header') {
+              <label class="check"><input type="checkbox" [(ngModel)]="blk.showAnnouncement" (ngModelChange)="markDirty()" /> Bandă cu un anunț deasupra siglei</label>
+              @if (blk.showAnnouncement) {
+                <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'announcementText', label: 'Anunț' }"></ng-container>
               }
+              <label class="f">
+                <span>Lățimea siglei: {{ blk.logoWidthPx }} px</span>
+                <input type="range" min="100" max="260" [(ngModel)]="blk.logoWidthPx" (ngModelChange)="markDirty()" />
+              </label>
+              <div class="row">
+                <button class="ui-button ui-button--sm" type="button" (click)="openAssets(blk.id)">Schimbă sigla</button>
+                <button class="ui-button ui-button--sm" type="button" (click)="blk.logoUrl = currentBrandKit.logoUrl; blk.logoAlt = currentBrandKit.logoAlt; markDirty()">Sigla magazinului</button>
+              </div>
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'shopUrl', label: 'Unde duce sigla', kind: 'url' }"></ng-container>
+            }
 
-              @case ('hero') {
-                <label class="studio__field">
-                  <span>
-                    Badge deasupra titlului
-                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'eyebrow', 'Badge Hero')">😊 Emoji</button>
-                  </span>
-                  <input class="ui-input" type="text" [(ngModel)]="blk.eyebrow" (ngModelChange)="markDirty()" />
-                </label>
-                <label class="studio__field">
-                  <span>
-                    Titlu principal
-                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'headline', 'Titlu Hero')">😊 Emoji</button>
-                  </span>
-                  <input class="ui-input" type="text" [(ngModel)]="blk.headline" (ngModelChange)="markDirty()" />
-                </label>
-                <label class="studio__field">
-                  <span>
-                    Subtitlu / mesaj
-                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'subheadline', 'Subtitlu Hero')">😊 Emoji</button>
-                  </span>
-                  <textarea class="ui-input" rows="3" [(ngModel)]="blk.subheadline" (ngModelChange)="markDirty()"></textarea>
-                </label>
-                <div class="studio__chip-row">
-                  <button type="button" (click)="insertTokenIntoBlockField(blk, 'subheadline', '{{first_name}}')">+ Prenume</button>
-                  <button type="button" (click)="insertTokenIntoBlockField(blk, 'subheadline', '{{shop_name}}')">+ Magazin</button>
-                  <button type="button" (click)="insertTokenIntoBlockField(blk, 'subheadline', '{{city}}')">+ Oraș</button>
+            @case ('hero') {
+              <ng-container *ngTemplateOutlet="photo; context: { $implicit: blk }"></ng-container>
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'headline', label: 'Titlu', emoji: true }"></ng-container>
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'subheadline', label: 'Text sub titlu', kind: 'long', emoji: true }"></ng-container>
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'eyebrow', label: 'Text scurt deasupra titlului (opțional)' }"></ng-container>
+              <ng-container *ngTemplateOutlet="buttonFields; context: { $implicit: blk }"></ng-container>
+              <ng-container *ngTemplateOutlet="look; context: { $implicit: blk }"></ng-container>
+            }
+
+            @case ('text') {
+              <ng-container *ngTemplateOutlet="photo; context: { $implicit: blk }"></ng-container>
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'heading', label: 'Titlu (opțional)', emoji: true }"></ng-container>
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'body', label: 'Text', kind: 'long', emoji: true }"></ng-container>
+              <ng-container *ngTemplateOutlet="buttonFields; context: { $implicit: blk }"></ng-container>
+              <ng-container *ngTemplateOutlet="look; context: { $implicit: blk }"></ng-container>
+            }
+
+            @case ('urgency') {
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'headline', label: 'Mesaj', emoji: true }"></ng-container>
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'subtext', label: 'Detalii (opțional)' }"></ng-container>
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'badge', label: 'Text scurt deasupra (opțional)' }"></ng-container>
+              <fieldset class="f">
+                <legend>Culoare</legend>
+                <div class="seg">
+                  <button type="button" [attr.aria-pressed]="blk.tone === 'warm'" (click)="setField(blk, 'tone', 'warm')">Portocaliu deschis</button>
+                  <button type="button" [attr.aria-pressed]="blk.tone === 'brand'" (click)="setField(blk, 'tone', 'brand')">Principală</button>
                 </div>
+              </fieldset>
+            }
 
-                <label class="studio__field">
-                  <span>Imagine Banner (HTTPS)</span>
-                  <input class="ui-input" type="url" [(ngModel)]="blk.imageUrl" (ngModelChange)="markDirty()" placeholder="https://..." />
-                </label>
-                <div class="studio__inline-btns">
-                  <label class="ui-button studio__upload-label">
-                    {{ assetUploading ? 'Încărcare...' : 'Încarcă fișier' }}
-                    <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden (change)="onImageFilePicked($event, blk.id)" />
-                  </label>
-                  <button class="ui-button" type="button" (click)="openAssets(blk.id)">Bibliotecă</button>
-                  @if (blk.imageUrl) {
-                    <button class="ui-button" type="button" (click)="blk.imageUrl = ''; markDirty()">Elimină</button>
+            @case ('products') {
+              <button class="ui-button ui-button--primary" type="button" (click)="openProductPicker(blk.id)">{{ blk.items.length ? 'Adaugă sau scoate produse' : 'Alege produse' }}</button>
+              @for (p of blk.items; track p.sku; let i = $index) {
+                <div class="prod">
+                  @if (p.imageUrl) {
+                    <img [src]="p.imageUrl" alt="" />
                   }
-                </div>
-
-                <label class="studio__field">
-                  <span>Text buton CTA</span>
-                  <input class="ui-input" type="text" [(ngModel)]="blk.ctaLabel" (ngModelChange)="markDirty()" />
-                </label>
-                <label class="studio__field">
-                  <span>Link buton CTA (UTM adăugat automat)</span>
-                  <input class="ui-input" type="url" [(ngModel)]="blk.ctaUrl" (ngModelChange)="markDirty()" />
-                </label>
-                <div class="studio__field">
-                  <span>Aliniere</span>
-                  <div class="studio__tabs studio__tabs--full" role="group" aria-label="Aliniere hero">
-                    <button
-                      type="button"
-                      [class.is-active]="blk.align === 'center'"
-                      [attr.aria-pressed]="blk.align === 'center'"
-                      (click)="setBlockAlign(blk, 'center')"
-                    >
-                      Centrat
-                    </button>
-                    <button
-                      type="button"
-                      [class.is-active]="blk.align === 'left'"
-                      [attr.aria-pressed]="blk.align === 'left'"
-                      (click)="setBlockAlign(blk, 'left')"
-                    >
-                      Stânga
-                    </button>
+                  <div>
+                    <strong>{{ p.title }}</strong>
+                    <span [class.is-out]="stockOf(p.sku) === 0">
+                      {{ stockOf(p.sku) === null ? 'stoc necunoscut' : stockOf(p.sku) === 0 ? 'nu mai este în stoc' : stockOf(p.sku) + ' în stoc' }}
+                    </span>
                   </div>
-                </div>
-              }
-
-              @case ('urgency') {
-                <label class="studio__field">
-                  <span>
-                    Etichetă scurtă (badge)
-                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'badge', 'Badge urgență')">😊 Emoji</button>
-                  </span>
-                  <input class="ui-input" type="text" [(ngModel)]="blk.badge" (ngModelChange)="markDirty()" />
-                </label>
-                <label class="studio__field">
-                  <span>
-                    Mesaj principal urgență
-                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'headline', 'Titlu urgență')">😊 Emoji</button>
-                  </span>
-                  <input class="ui-input" type="text" [(ngModel)]="blk.headline" (ngModelChange)="markDirty()" />
-                </label>
-                <label class="studio__field">
-                  <span>Detalii livrare / prag transport</span>
-                  <input class="ui-input" type="text" [(ngModel)]="blk.subtext" (ngModelChange)="markDirty()" />
-                </label>
-                <div class="studio__field">
-                  <span>Stil vizual</span>
-                  <div class="studio__tabs studio__tabs--full" role="group">
-                    <button type="button" [class.is-active]="blk.tone === 'warm'" (click)="setUrgencyTone(blk, 'warm')">
-                      Portocaliu Ofertă
-                    </button>
-                    <button type="button" [class.is-active]="blk.tone === 'brand'" (click)="setUrgencyTone(blk, 'brand')">
-                      Culoare Brand
-                    </button>
+                  <div class="prod__tools">
+                    <button class="ui-icon-button" type="button" (click)="moveProduct(blk, i, -1)" [disabled]="i === 0" [attr.aria-label]="'Mută mai sus ' + p.title" title="Mută mai sus"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>
+                    <button class="ui-icon-button" type="button" (click)="moveProduct(blk, i, 1)" [disabled]="i === blk.items.length - 1" [attr.aria-label]="'Mută mai jos ' + p.title" title="Mută mai jos"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg></button>
+                    <button class="ui-icon-button" type="button" (click)="editingProductSku = editingProductSku === p.sku ? null : p.sku" [attr.aria-expanded]="editingProductSku === p.sku" [attr.aria-label]="'Schimbă textele pentru ' + p.title" title="Schimbă textele"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4" /></svg></button>
+                    <button class="ui-icon-button" type="button" (click)="removeProduct(blk, i)" [attr.aria-label]="'Scoate ' + p.title" title="Scoate"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
                   </div>
-                </div>
-              }
-
-              @case ('text') {
-                <label class="studio__field">
-                  <span>
-                    Titlu secțiune
-                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'heading', 'Titlu text')">😊 Emoji</button>
-                  </span>
-                  <input class="ui-input" type="text" [(ngModel)]="blk.heading" (ngModelChange)="markDirty()" />
-                </label>
-                <label class="studio__field">
-                  <span>
-                    Conținut text
-                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'body', 'Conținut text')">😊 Emoji</button>
-                  </span>
-                  <textarea class="ui-input" rows="5" [(ngModel)]="blk.body" (ngModelChange)="markDirty()"></textarea>
-                </label>
-                <div class="studio__chip-row">
-                  <button type="button" (click)="insertTokenIntoBlockField(blk, 'body', '{{first_name}}')">+ Prenume</button>
-                  <button type="button" (click)="insertTokenIntoBlockField(blk, 'body', '{{shop_name}}')">+ Magazin</button>
-                  <button type="button" (click)="insertTokenIntoBlockField(blk, 'body', '{{total_orders}}')">+ Nr. comenzi</button>
-                </div>
-                <label class="studio__field">
-                  <span>Text buton opțional</span>
-                  <input class="ui-input" type="text" [(ngModel)]="blk.ctaLabel" (ngModelChange)="markDirty()" placeholder="Lasă gol fără buton" />
-                </label>
-                @if (blk.ctaLabel) {
-                  <label class="studio__field">
-                    <span>Link buton</span>
-                    <input class="ui-input" type="url" [(ngModel)]="blk.ctaUrl" (ngModelChange)="markDirty()" />
-                  </label>
-                }
-                <div class="studio__field">
-                  <span>Aliniere</span>
-                  <div class="studio__tabs studio__tabs--full" role="group" aria-label="Aliniere text">
-                    <button
-                      type="button"
-                      [class.is-active]="blk.align === 'left'"
-                      [attr.aria-pressed]="blk.align === 'left'"
-                      (click)="setBlockAlign(blk, 'left')"
-                    >
-                      Stânga
-                    </button>
-                    <button
-                      type="button"
-                      [class.is-active]="blk.align === 'center'"
-                      [attr.aria-pressed]="blk.align === 'center'"
-                      (click)="setBlockAlign(blk, 'center')"
-                    >
-                      Centrat
-                    </button>
-                  </div>
-                </div>
-              }
-
-              @case ('products') {
-                <button class="ui-button ui-button--primary studio__full-btn" type="button" (click)="openProductPicker(blk.id)">
-                  + Alege produse din SuppliKit ({{ blk.items.length }})
-                </button>
-                <label class="studio__field">
-                  <span>
-                    Titlu secțiune produse
-                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'sectionTitle', 'Titlu secțiune produse')">😊 Emoji</button>
-                  </span>
-                  <input class="ui-input" type="text" [(ngModel)]="blk.sectionTitle" (ngModelChange)="markDirty()" />
-                </label>
-                <label class="studio__field">
-                  <span>Subtitlu</span>
-                  <input class="ui-input" type="text" [(ngModel)]="blk.sectionSubtitle" (ngModelChange)="markDirty()" />
-                </label>
-                <div class="studio__field">
-                  <span>Produse pe rând (Desktop)</span>
-                  <div class="studio__tabs studio__tabs--full" role="group" aria-label="Produse pe rând">
-                    <button
-                      type="button"
-                      [class.is-active]="productCols(blk) === 1"
-                      [attr.aria-pressed]="productCols(blk) === 1"
-                      (click)="setProductsColumns(blk, 1)"
-                    >
-                      1 pe rând
-                    </button>
-                    <button
-                      type="button"
-                      [class.is-active]="productCols(blk) === 2"
-                      [attr.aria-pressed]="productCols(blk) === 2"
-                      (click)="setProductsColumns(blk, 2)"
-                    >
-                      2 pe rând
-                    </button>
-                    <button
-                      type="button"
-                      [class.is-active]="productCols(blk) === 3"
-                      [attr.aria-pressed]="productCols(blk) === 3"
-                      (click)="setProductsColumns(blk, 3)"
-                    >
-                      3 pe rând
-                    </button>
-                  </div>
-                </div>
-                <label class="studio__field">
-                  <span>Text buton produs</span>
-                  <input class="ui-input" type="text" [(ngModel)]="blk.ctaLabel" (ngModelChange)="markDirty()" />
-                </label>
-                <label class="studio__check">
-                  <input type="checkbox" [(ngModel)]="blk.showDiscountBadge" (ngModelChange)="markDirty()" />
-                  <span>Afișează procentul de reducere (-X%)</span>
-                </label>
-
-                @if (blk.items.length) {
-                  <div class="studio__selected-prods">
-                    @for (p of blk.items; track p.sku; let pIdx = $index) {
-                      <div>
-                        <div
-                          class="studio__selected-prod"
-                          draggable="true"
-                          (dragstart)="onProdDragStart(pIdx)"
-                          (dragover)="onProdDragOver($event)"
-                          (drop)="onProdDrop(blk, pIdx)"
-                        >
-                          <div>
-                            <strong>⋮⋮ {{ p.sku }}</strong>
-                            <span>{{ p.title }}</span>
-                          </div>
-                          <div class="studio__outline-btns">
-                            <button type="button" (click)="toggleEditProduct(p.sku)" title="Personalizează titlul sau badge-ul pe card">✎</button>
-                            <button type="button" (click)="moveProductInBlock(blk, pIdx, -1)" [disabled]="pIdx === 0">↑</button>
-                            <button type="button" (click)="moveProductInBlock(blk, pIdx, 1)" [disabled]="pIdx === blk.items.length - 1">↓</button>
-                            <button type="button" (click)="removeProductFromBlock(blk, pIdx)">✕</button>
-                          </div>
-                        </div>
-
-                        @if (editingProductSku === p.sku) {
-                          <div class="studio__prod-edit">
-                            <label class="studio__field">
-                              <span>Titlu scurtat în email</span>
-                              <input class="ui-input" type="text" [(ngModel)]="p.title" (ngModelChange)="markDirty()" />
-                            </label>
-                            <label class="studio__field">
-                              <span>Badge opțional pe card</span>
-                              <input class="ui-input" type="text" [(ngModel)]="p.customBadge" (ngModelChange)="markDirty()" placeholder="Ex: Best Seller / Stoc limitat" />
-                            </label>
-                            <div class="studio__chip-row">
-                              <button type="button" (click)="applyQuickBadge(p, '🔥 Best Seller')">🔥 Best Seller</button>
-                              <button type="button" (click)="applyQuickBadge(p, '⚡ Stoc limitat')">⚡ Stoc limitat</button>
-                              <button type="button" (click)="applyQuickBadge(p, '✨ Model Nou')">✨ Model Nou</button>
-                            </div>
-                            <label class="studio__field">
-                              <span>Text buton pe acest card</span>
-                              <input class="ui-input" type="text" [(ngModel)]="p.ctaLabel" (ngModelChange)="markDirty()" [placeholder]="blk.ctaLabel || 'Vezi produsul'" />
-                            </label>
-                          </div>
+                  @if (editingProductSku === p.sku) {
+                    <div class="prod__edit">
+                      <ng-container *ngTemplateOutlet="field; context: { $implicit: p, n: p.sku, key: 'title', label: 'Numele din email' }"></ng-container>
+                      <ng-container *ngTemplateOutlet="field; context: { $implicit: p, n: p.sku, key: 'customBadge', label: 'Etichetă (opțional)' }"></ng-container>
+                      <div class="row">
+                        @for (badge of badgeIdeas; track badge) {
+                          <button class="ui-button ui-button--sm" type="button" [attr.aria-pressed]="p.customBadge === badge" (click)="setBadge(p, badge)">{{ badge }}</button>
                         }
                       </div>
-                    }
-                  </div>
-                }
+                    </div>
+                  }
+                </div>
               }
+              <fieldset class="f">
+                <legend>Produse pe rând, pe calculator</legend>
+                <div class="seg">
+                  @for (n of [1, 2, 3]; track n) {
+                    <button type="button" [attr.aria-pressed]="+blk.columns === n" (click)="setField(blk, 'columns', n)">{{ n }}</button>
+                  }
+                </div>
+                <p class="hint">{{ +blk.columns === 3 ? 'Cu trei pe rând, textul iese mai mic. Două se citesc mai ușor.' : 'Pe telefon apar unul sub altul.' }}</p>
+              </fieldset>
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'sectionTitle', label: 'Titlu (opțional)', emoji: true }"></ng-container>
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'sectionSubtitle', label: 'Text sub titlu (opțional)' }"></ng-container>
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'ctaLabel', label: 'Textul de pe butoane' }"></ng-container>
+              <label class="check"><input type="checkbox" [(ngModel)]="blk.showDiscountBadge" (ngModelChange)="markDirty()" /> Arată procentul de reducere</label>
+            }
 
-              @case ('categories') {
-                <label class="studio__field">
-                  <span>
-                    Titlu secțiune categorii
-                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'sectionTitle', 'Titlu categorii')">😊 Emoji</button>
-                  </span>
-                  <input class="ui-input" type="text" [(ngModel)]="blk.sectionTitle" (ngModelChange)="markDirty()" />
-                </label>
-                @for (tile of blk.items; track $index; let cIdx = $index) {
-                  <div class="studio__prod-edit">
-                    <label class="studio__field">
-                      <span>Categorie {{ cIdx + 1 }} — Nume</span>
-                      <input class="ui-input" type="text" [(ngModel)]="tile.label" (ngModelChange)="markDirty()" />
-                    </label>
-                    <label class="studio__field">
-                      <span>Subtitlu scurt</span>
-                      <input class="ui-input" type="text" [(ngModel)]="tile.subtitle" (ngModelChange)="markDirty()" />
-                    </label>
-                    <label class="studio__field">
-                      <span>Link categorie</span>
-                      <input class="ui-input" type="url" [(ngModel)]="tile.url" (ngModelChange)="markDirty()" />
-                    </label>
-                  </div>
-                }
+            @case ('categories') {
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'sectionTitle', label: 'Titlu (opțional)', emoji: true }"></ng-container>
+              @for (tile of blk.items; track $index) {
+                <fieldset class="f group">
+                  <legend>Categoria {{ $index + 1 }}</legend>
+                  <ng-container *ngTemplateOutlet="field; context: { $implicit: tile, n: $index, key: 'label', label: 'Nume' }"></ng-container>
+                  <ng-container *ngTemplateOutlet="field; context: { $implicit: tile, n: $index, key: 'subtitle', label: 'Descriere (opțional)' }"></ng-container>
+                  <ng-container *ngTemplateOutlet="field; context: { $implicit: tile, n: $index, key: 'url', label: 'Link', kind: 'url' }"></ng-container>
+                  <button class="ui-button ui-button--sm" type="button" (click)="blk.items.splice($index, 1); markDirty()">Scoate categoria</button>
+                </fieldset>
               }
+              <button class="ui-button" type="button" (click)="addTile(blk)">Adaugă o categorie</button>
+            }
 
-              @case ('coupon') {
-                <label class="studio__field">
-                  <span>
-                    Titlu ofertă voucher
-                    <button type="button" class="studio__emoji-mini" (click)="openEmojiForBlock(blk, 'headline', 'Titlu voucher')">😊 Emoji</button>
-                  </span>
-                  <input class="ui-input" type="text" [(ngModel)]="blk.headline" (ngModelChange)="markDirty()" />
-                </label>
-                <label class="studio__field">
-                  <span>Cod cupon</span>
-                  <input class="ui-input" type="text" [(ngModel)]="blk.code" (ngModelChange)="markDirty()" />
-                </label>
-                <label class="studio__field">
-                  <span>Detalii & valabilitate</span>
-                  <textarea class="ui-input" rows="2" [(ngModel)]="blk.details" (ngModelChange)="markDirty()"></textarea>
-                </label>
-                <label class="studio__field">
-                  <span>Text buton</span>
-                  <input class="ui-input" type="text" [(ngModel)]="blk.ctaLabel" (ngModelChange)="markDirty()" />
-                </label>
-                <label class="studio__field">
-                  <span>Link destinație</span>
-                  <input class="ui-input" type="url" [(ngModel)]="blk.ctaUrl" (ngModelChange)="markDirty()" />
-                </label>
-              }
+            @case ('coupon') {
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'code', label: 'Codul, exact ca în magazin' }"></ng-container>
+              <p class="hint">Creează întâi voucherul în magazin. MailPal nu poate verifica dacă există.</p>
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'headline', label: 'Ce primește clientul', emoji: true }"></ng-container>
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'details', label: 'Cum și până când se folosește', kind: 'long' }"></ng-container>
+              <ng-container *ngTemplateOutlet="buttonFields; context: { $implicit: blk }"></ng-container>
+            }
 
-              @case ('benefits') {
-                @for (b of blk.items; track $index; let bIdx = $index) {
-                  <label class="studio__field">
-                    <span>Beneficiu {{ bIdx + 1 }} — Titlu</span>
-                    <input class="ui-input" type="text" [(ngModel)]="b.title" (ngModelChange)="markDirty()" />
-                  </label>
-                  <label class="studio__field">
-                    <span>Beneficiu {{ bIdx + 1 }} — Subtitlu</span>
-                    <input class="ui-input" type="text" [(ngModel)]="b.subtitle" (ngModelChange)="markDirty()" />
-                  </label>
-                }
-              }
-
-              @case ('spacer') {
-                <label class="studio__field">
-                  <span>Înălțime spațiu ({{ blk.heightPx }} px)</span>
-                  <input type="range" min="12" max="64" [(ngModel)]="blk.heightPx" (ngModelChange)="markDirty()" />
-                </label>
-                <label class="studio__check">
-                  <input type="checkbox" [(ngModel)]="blk.showDivider" (ngModelChange)="markDirty()" />
-                  <span>Afișează linie separatoare</span>
-                </label>
-              }
-
-              @case ('footer') {
-                <label class="studio__field">
-                  <span>Descriere scurtă magazin</span>
-                  <input class="ui-input" type="text" [(ngModel)]="blk.tagline" (ngModelChange)="markDirty()" />
-                </label>
-                <label class="studio__field">
-                  <span>Linie contact suport</span>
-                  <textarea class="ui-input" rows="2" [(ngModel)]="blk.contactLine" (ngModelChange)="markDirty()"></textarea>
-                </label>
-                <label class="studio__field">
-                  <span>Notă legală</span>
-                  <textarea class="ui-input" rows="2" [(ngModel)]="blk.legalNote" (ngModelChange)="markDirty()"></textarea>
-                </label>
-                <label class="studio__field">
-                  <span>Text link dezabonare (duce automat la {{ '{{unsubscribe_url}}' }})</span>
-                  <input class="ui-input" type="text" [(ngModel)]="blk.unsubscribeLabel" (ngModelChange)="markDirty()" />
-                </label>
+            @case ('benefits') {
+              @for (b of blk.items; track $index) {
+                <fieldset class="f group">
+                  <legend>Avantajul {{ $index + 1 }}</legend>
+                  <ng-container *ngTemplateOutlet="field; context: { $implicit: b, n: $index, key: 'title', label: 'Titlu' }"></ng-container>
+                  <ng-container *ngTemplateOutlet="field; context: { $implicit: b, n: $index, key: 'subtitle', label: 'Detaliu' }"></ng-container>
+                </fieldset>
               }
             }
-          </section>
+
+            @case ('spacer') {
+              <label class="f">
+                <span>Înălțime: {{ blk.heightPx }} px</span>
+                <input type="range" min="12" max="64" [(ngModel)]="blk.heightPx" (ngModelChange)="markDirty()" />
+              </label>
+              <label class="check"><input type="checkbox" [(ngModel)]="blk.showDivider" (ngModelChange)="markDirty()" /> Linie la mijloc</label>
+            }
+
+            @case ('footer') {
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'tagline', label: 'Descrierea magazinului', kind: 'long' }"></ng-container>
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'contactLine', label: 'Contact', kind: 'long' }"></ng-container>
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'legalNote', label: 'De ce primește emailul', kind: 'long' }"></ng-container>
+              <ng-container *ngTemplateOutlet="field; context: { $implicit: blk, key: 'unsubscribeLabel', label: 'Textul linkului de dezabonare' }"></ng-container>
+              <p class="hint">Subsolul nu se poate șterge: conține dezabonarea, obligatorie în orice email comercial.</p>
+            }
+          }
+        } @else {
+          <p class="hint">Alege un bloc din email ca să îl modifici.</p>
         }
       </aside>
     </div>
   }
 </section>
 
-<!-- LIVE SUPPLIKIT PRODUCT PICKER DIALOG -->
-<dialog #productDialog class="studio-dialog studio-dialog--wide" [attr.closedby]="'any'" aria-labelledby="prod-picker-title">
-  <header class="studio-dialog__head">
-    <div>
-      <h1 id="prod-picker-title">Selector Produse Live — {{ currentBrandKit.shopName }}</h1>
-      <p>Prețuri, titluri dedicate pe {{ currentBrandKit.shopDomain }} și stoc în timp real din depozitul SuppliKit.</p>
+<ng-template #field let-target let-key="key" let-label="label" let-kind="kind" let-emoji="emoji" let-n="n">
+  <div class="f">
+    <div class="f__head">
+      <label [for]="'f-' + key + (n ?? '')">{{ label }}</label>
+      @if (emoji) {
+        <button class="ui-link" type="button" (click)="openEmojiForBlock(target, key, label)">Emoji</button>
+      }
     </div>
-    <button class="ui-button" type="button" (click)="closeProductPicker()">Închide</button>
-  </header>
-
-  <div class="studio-dialog__search">
-    <input
-      class="ui-input"
-      type="search"
-      [(ngModel)]="productQuery"
-      (ngModelChange)="onProductSearchInput()"
-      placeholder="Caută după SKU (ex: FBA-182490) sau nume produs (ex: finet, damasc, pilotă)..."
-      autofocus
-    />
-    <label class="studio__check">
-      <input type="checkbox" [(ngModel)]="productInStockOnly" (ngModelChange)="searchCatalog()" />
-      <span>Doar în stoc (&gt; 0)</span>
-    </label>
-  </div>
-
-  <div class="studio-dialog__grid-wrap">
-    @if (catalogLoading) {
-      <div class="studio-dialog__empty">Se interoghează catalogul și stocul live din SuppliKit...</div>
-    } @else if (!catalogConfigured) {
-      <div class="studio-dialog__empty">Conexiunea API către SuppliKit nu este configurată în acest mediu.</div>
-    } @else if (!catalogProducts.length) {
-      <div class="studio-dialog__empty">Niciun produs găsit pentru căutarea curentă.</div>
+    @if (kind === 'long') {
+      <textarea class="ui-input" rows="4" [id]="'f-' + key + (n ?? '')" [ngModel]="target[key]" (ngModelChange)="setField(target, key, $event)"></textarea>
     } @else {
-      <div class="studio-dialog__prod-grid">
-        @for (prod of catalogProducts; track prod.sku) {
-          @let added = isProductInActiveBlock(prod.sku);
-          <article class="picker-card" [class.is-added]="added" [class.is-oos]="!prod.inStock">
-            @if (prod.imageUrl) {
-              <img [src]="prod.imageUrl" [alt]="prod.title" loading="lazy" />
-            }
-            <div class="picker-card__meta">
-              <div class="picker-card__top">
-                <code>{{ prod.sku }}</code>
-                <span class="picker-card__stock" [class.is-oos]="!prod.inStock">
-                  {{ prod.inStock ? 'În stoc: ' + prod.stock + ' buc.' : 'Stoc epuizat (0)' }}
-                </span>
-              </div>
+      <input class="ui-input" [type]="kind || 'text'" [id]="'f-' + key + (n ?? '')" [ngModel]="target[key]" (ngModelChange)="setField(target, key, $event)" />
+    }
+  </div>
+</ng-template>
+
+<ng-template #buttonFields let-target>
+  <ng-container *ngTemplateOutlet="field; context: { $implicit: target, key: 'ctaLabel', label: 'Textul butonului (gol = fără buton)' }"></ng-container>
+  @if (target.ctaLabel) {
+    <ng-container *ngTemplateOutlet="field; context: { $implicit: target, key: 'ctaUrl', label: 'Unde duce butonul', kind: 'url' }"></ng-container>
+  }
+</ng-template>
+
+<ng-template #photo let-target>
+  <div class="f">
+    <span>{{ target.type === 'text' ? 'Fotografie lângă text (opțional)' : 'Fotografie' }}</span>
+    @if (target.imageUrl) {
+      <img class="thumb" [src]="target.imageUrl" alt="" />
+    }
+    <div class="row">
+      <button class="ui-button ui-button--sm" type="button" (click)="openAssets(target.id)">{{ target.imageUrl ? 'Schimbă' : 'Adaugă o fotografie' }}</button>
+      @if (target.imageUrl || target.imageSide) {
+        <button class="ui-button ui-button--sm" type="button" (click)="removePhoto(target)">Scoate</button>
+      }
+    </div>
+  </div>
+  @if (target.imageUrl) {
+    <label class="f">
+      <span>Ce se vede în fotografie</span>
+      <input class="ui-input" type="text" maxlength="160" [(ngModel)]="target.imageAlt" (ngModelChange)="markDirty()" placeholder="De exemplu: lenjerie albastră pe un pat" />
+      <small class="hint">Apare când imaginile sunt blocate și este citită cu voce tare celor care nu văd bine.</small>
+    </label>
+    <fieldset class="f">
+      <legend>Locul fotografiei</legend>
+      <div class="seg">
+        @if (target.type === 'text') {
+          <button type="button" [attr.aria-pressed]="target.imageSide !== 'right'" (click)="setField(target, 'imageSide', 'left')">La stânga</button>
+          <button type="button" [attr.aria-pressed]="target.imageSide === 'right'" (click)="setField(target, 'imageSide', 'right')">La dreapta</button>
+        } @else {
+          <button type="button" [attr.aria-pressed]="target.imagePosition !== 'bottom'" (click)="setField(target, 'imagePosition', 'top')">Deasupra textului</button>
+          <button type="button" [attr.aria-pressed]="target.imagePosition === 'bottom'" (click)="setField(target, 'imagePosition', 'bottom')">Sub text</button>
+        }
+      </div>
+    </fieldset>
+  }
+</ng-template>
+
+<ng-template #look let-target>
+  <fieldset class="f">
+    <legend>Fundal</legend>
+    <div class="seg">
+      <button type="button" [attr.aria-pressed]="(target.surface || 'white') === 'white'" (click)="setField(target, 'surface', 'white')">Alb</button>
+      <button type="button" [attr.aria-pressed]="target.surface === 'soft'" (click)="setField(target, 'surface', 'soft')">Deschis</button>
+      <button type="button" [attr.aria-pressed]="target.surface === 'brand'" (click)="setField(target, 'surface', 'brand')">Principală</button>
+    </div>
+  </fieldset>
+  <fieldset class="f">
+    <legend>Aliniere</legend>
+    <div class="seg">
+      <button type="button" [attr.aria-pressed]="target.align === 'left'" (click)="setField(target, 'align', 'left')">La stânga</button>
+      <button type="button" [attr.aria-pressed]="target.align === 'center'" (click)="setField(target, 'align', 'center')">Pe centru</button>
+    </div>
+  </fieldset>
+</ng-template>
+
+<ng-template #problem>
+  @if (dialogError) {
+    <div class="ui-notice ui-notice--error dlg__error" role="alert">{{ dialogError }}</div>
+  }
+</ng-template>
+
+<dialog #addDialog class="dlg dlg--narrow" aria-labelledby="dlg-add" (click)="onBackdrop($event)">
+  <div class="dlg__in">
+    <header><h2 id="dlg-add">Ce adaugi?</h2><button class="ui-button" type="button" (click)="close('add')">Închide</button></header>
+    <div class="types">
+      @for (item of blockPalette; track item.type) {
+        <button type="button" (click)="addBlock(item.type)"><strong>{{ item.label }}</strong><span>{{ item.hint }}</span></button>
+      }
+    </div>
+  </div>
+</dialog>
+
+<dialog #productDialog class="dlg dlg--wide" aria-labelledby="dlg-products" (click)="onBackdrop($event)">
+  <div class="dlg__in">
+    <header>
+      <div>
+        <h2 id="dlg-products">Produse din {{ currentBrandKit.shopName }}</h2>
+        <p>{{ activeProductsBlock?.items?.length || 0 }} alese. Prețul și stocul sunt cele de acum.</p>
+      </div>
+      <button class="ui-button ui-button--primary" type="button" (click)="close('products')">Gata</button>
+    </header>
+    <div class="dlg__search">
+      <input class="ui-input" type="search" [(ngModel)]="productQuery" (ngModelChange)="onProductSearchInput()" placeholder="Caută după nume sau cod" aria-label="Caută produse" />
+      <label class="check"><input type="checkbox" [(ngModel)]="productInStockOnly" (ngModelChange)="searchCatalog()" /> Doar în stoc</label>
+    </div>
+    <ng-container *ngTemplateOutlet="problem"></ng-container>
+    <div class="dlg__scroll">
+      @if (catalogLoading) {
+        <div class="ui-loading">Se caută produsele…</div>
+      } @else if (!catalogConfigured) {
+        <div class="ui-empty">Legătura cu magazinul nu este configurată, deci produsele nu pot fi citite.</div>
+      } @else if (!catalogProducts.length && !dialogError) {
+        <div class="ui-empty">Niciun produs găsit. Încearcă alt cuvânt.</div>
+      } @else {
+        <div class="picker">
+          @for (prod of catalogProducts; track prod.sku) {
+            @let added = isProductInActiveBlock(prod.sku);
+            <button type="button" [attr.aria-pressed]="added" [disabled]="!added && (!prod.inStock || prod.stock <= 0)" (click)="toggleProductInBlock(prod)">
+              @if (prod.imageUrl) {
+                <img [src]="prod.imageUrl" alt="" loading="lazy" />
+              }
               <strong>{{ prod.title }}</strong>
-              <div class="picker-card__price">
-                @if (prod.salePrice && prod.salePrice < prod.regularPrice) {
-                  <s>{{ formatRon(prod.regularPrice) }}</s>
-                  <b>{{ formatRon(prod.salePrice) }}</b>
-                  <span class="picker-card__disc">-{{ prod.discountPercent }}%</span>
+              <span>
+                @if (reduced(prod)) {
+                  <s>{{ formatRon(prod.regularPrice) }}</s> <b>{{ formatRon(prod.salePrice || 0) }}</b>
                 } @else {
                   <b>{{ formatRon(prod.regularPrice) }}</b>
                 }
-              </div>
-              <button
-                class="ui-button"
-                [class.ui-button--primary]="!added"
-                type="button"
-                [disabled]="!added && (!prod.inStock || prod.stock <= 0)"
-                (click)="toggleProductInBlock(prod)"
-              >
-                {{ added ? '✓ Adăugat (elimină)' : '+ Adaugă în email' }}
-              </button>
-            </div>
-          </article>
-        }
-      </div>
-    }
-  </div>
-</dialog>
-
-<!-- ASSET LIBRARY & DIRECT HTTPS IMAGE UPLOAD DIALOG -->
-<dialog #assetDialog class="studio-dialog" [attr.closedby]="'any'" aria-labelledby="asset-dialog-title">
-  <header class="studio-dialog__head">
-    <div>
-      <h1 id="asset-dialog-title">Bibliotecă Imagini & Upload HTTPS</h1>
-      <p>Încarcă bannere PNG, JPG, WEBP sau GIF (max 5 MB) servite public cu cache Cloudflare.</p>
-    </div>
-    <button class="ui-button" type="button" (click)="closeAssets()">Închide</button>
-  </header>
-
-  <div class="studio-dialog__upload-box">
-    <label class="ui-button ui-button--primary studio__upload-label">
-      {{ assetUploading ? 'Se încarcă imaginea...' : '+ Încarcă imagine din calculator' }}
-      <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden (change)="onImageFilePicked($event)" />
-    </label>
-
-    <details class="studio-dialog__url-details">
-      <summary>Sau adaugă URL HTTPS extern</summary>
-      <div class="studio-dialog__url-form">
-        <input class="ui-input" type="text" [(ngModel)]="assetName" placeholder="Nume imagine" />
-        <input class="ui-input" type="url" [(ngModel)]="assetUrl" placeholder="https://..." />
-        <button class="ui-button" type="button" (click)="createAsset()" [disabled]="!assetName.trim() || !assetUrl.trim() || assetCreating">
-          Salvează URL
-        </button>
-      </div>
-    </details>
-  </div>
-
-  <div class="studio-dialog__asset-list">
-    @if (assetsLoading) {
-      <div class="studio-dialog__empty">Se încarcă imaginile...</div>
-    } @else if (!assets.length) {
-      <div class="studio-dialog__empty">Nicio imagine încărcată încă.</div>
-    } @else {
-      @for (asset of assets; track asset.id) {
-        <article class="asset-item">
-          <img [src]="asset.url" [alt]="asset.altText" loading="lazy" />
-          <div>
-            <strong>{{ asset.name }}</strong>
-            <small>{{ asset.url }}</small>
-          </div>
-          <button class="ui-button ui-button--primary" type="button" (click)="selectAsset(asset)">
-            Folosește
-          </button>
-        </article>
+              </span>
+              <span>{{ prod.inStock && prod.stock > 0 ? prod.stock + ' în stoc' : 'Fără stoc' }} · {{ prod.sku }}</span>
+              <em>{{ added ? 'Ales' : 'Alege' }}</em>
+            </button>
+          }
+        </div>
       }
-    }
-  </div>
-</dialog>
-
-<!-- CLONE TO ANOTHER STORE DIALOG -->
-<dialog #cloneDialog class="studio-dialog studio-dialog--narrow" [attr.closedby]="'any'" aria-labelledby="clone-dialog-title">
-  <header class="studio-dialog__head">
-    <div>
-      <h1 id="clone-dialog-title">Clonează pe alt magazin</h1>
-      <p>Adaptează automat Brand Kit-ul și linkurile/titlurile produselor din SuppliKit.</p>
-    </div>
-  </header>
-
-  <div class="studio-dialog__form">
-    <div class="studio__field">
-      <label for="studio-clone-store">Magazin destinație</label>
-      <select
-        id="studio-clone-store"
-        class="ui-select"
-        [ngModel]="cloneTargetDomainId"
-        (ngModelChange)="cloneTargetDomainId = +$event; onCloneTargetChange()"
-      >
-        @for (kit of brandKits; track kit.domainId) {
-          <option [value]="kit.domainId">{{ kit.shopName }} ({{ kit.shopDomain }})</option>
-        }
-      </select>
-    </div>
-
-    <label class="studio__field">
-      <span>Nume template nou</span>
-      <input class="ui-input" type="text" maxlength="180" [(ngModel)]="cloneName" />
-    </label>
-
-    <div class="studio-dialog__footer">
-      <button class="ui-button" type="button" (click)="closeCloneModal()">Anulează</button>
-      <button class="ui-button ui-button--primary" type="button" (click)="confirmClone()" [disabled]="!cloneName.trim() || cloning">
-        {{ cloning ? 'Se clonează...' : 'Clonează și deschide' }}
-      </button>
     </div>
   </div>
 </dialog>
 
-<!-- TEST SEND DIALOG -->
-<dialog #testSendDialog class="studio-dialog studio-dialog--narrow" [attr.closedby]="'any'" aria-labelledby="test-dialog-title">
-  <header class="studio-dialog__head">
-    <div>
-      <h1 id="test-dialog-title">Trimite Email de Test (Intern)</h1>
-      <p>Verifică emailul real pe telefon/Gmail (permis doar către adresa ta sau adresele interne ale magazinelor).</p>
+<dialog #assetDialog class="dlg" aria-labelledby="dlg-assets" (click)="onBackdrop($event)">
+  <div class="dlg__in">
+    <header>
+      <div><h2 id="dlg-assets">Imagini</h2><p>PNG, JPG, WEBP sau GIF, până la 5 MB.</p></div>
+      <button class="ui-button" type="button" (click)="close('assets')">Închide</button>
+    </header>
+    <div class="dlg__search">
+      <label class="ui-button ui-button--primary upload">
+        {{ assetUploading ? 'Se încarcă…' : 'Încarcă din calculator' }}
+        <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" [disabled]="assetUploading" (change)="onImageFilePicked($event)" />
+      </label>
+      <details>
+        <summary>Am un link spre imagine</summary>
+        <div class="dlg__url">
+          <input class="ui-input" type="text" [(ngModel)]="assetName" placeholder="Nume" aria-label="Numele imaginii" />
+          <input class="ui-input" type="url" [(ngModel)]="assetUrl" placeholder="https://" aria-label="Linkul imaginii" />
+          <button class="ui-button" type="button" (click)="createAsset()" [disabled]="!assetName.trim() || !assetUrl.trim() || assetCreating">Folosește</button>
+        </div>
+      </details>
     </div>
-    <button class="ui-button" type="button" (click)="closeTestSend()">Închide</button>
-  </header>
-
-  <div class="studio-dialog__form">
-    <label class="studio__field">
-      <span>Adresa ta de email (sau office@...)</span>
-      <input class="ui-input" type="email" maxlength="255" [(ngModel)]="testRecipient" />
-    </label>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <button
-        class="ui-button ui-button--primary"
-        type="button"
-        (click)="runTestSend(true)"
-        [disabled]="!testRecipient.trim() || testSending"
-      >
-        {{ testSending ? 'Se trimite...' : '✉ Trimite email REAL în Inbox' }}
-      </button>
-      <button
-        class="ui-button"
-        type="button"
-        (click)="runTestSend(false)"
-        [disabled]="!testRecipient.trim() || testSending"
-      >
-        Simulare rapidă (fără trimitere)
-      </button>
+    <ng-container *ngTemplateOutlet="problem"></ng-container>
+    <div class="dlg__scroll">
+      @if (assetsLoading) {
+        <div class="ui-loading">Se încarcă imaginile…</div>
+      } @else if (!assets.length) {
+        <div class="ui-empty">Nu ai încă imagini. Încarcă prima din calculator.</div>
+      } @else {
+        <div class="picker">
+          @for (asset of assets; track asset.id) {
+            <button type="button" (click)="useAsset(asset)"><img [src]="asset.url" alt="" loading="lazy" /><strong>{{ asset.name }}</strong></button>
+          }
+        </div>
+      }
     </div>
+  </div>
+</dialog>
 
-    @if (testSendResult) {
-      <div class="studio__banner">
-        @if (testSendResult.status === 'sent') {
-          ✓ Email de test trimis real în Inbox către <strong>{{ testSendResult.recipient }}</strong> (prin {{ testSendResult.provider }}).
-        } @else {
-          Simulare efectuată ({{ testSendResult.status }} · {{ testSendResult.provider }}) pentru {{ testSendResult.recipient }}.
-        }
+<dialog #cloneDialog class="dlg dlg--narrow" aria-labelledby="dlg-clone" (click)="onBackdrop($event)">
+  <div class="dlg__in">
+    <header><div><h2 id="dlg-clone">Copiază pe alt magazin</h2><p>Sigla, culorile, linkurile și prețurile devin cele ale magazinului ales.</p></div></header>
+    <div class="dlg__body">
+      <div class="f">
+        <label for="clone-store">Magazin</label>
+        <select id="clone-store" class="ui-select" [ngModel]="cloneTargetDomainId" (ngModelChange)="setCloneTarget(+$event)">
+          @for (kit of brandKits; track kit.domainId) {
+            <option [value]="kit.domainId">{{ kit.shopName }}</option>
+          }
+        </select>
       </div>
-    }
+      <label class="f"><span>Numele copiei</span><input class="ui-input" type="text" maxlength="180" [(ngModel)]="cloneName" /></label>
+      <ng-container *ngTemplateOutlet="problem"></ng-container>
+      <footer>
+        <button class="ui-button" type="button" (click)="close('clone')">Renunță</button>
+        <button class="ui-button ui-button--primary" type="button" (click)="confirmClone()" [disabled]="!cloneName.trim() || cloning">{{ cloning ? 'Se copiază…' : 'Copiază și deschide' }}</button>
+      </footer>
+    </div>
   </div>
 </dialog>
 
-<!-- COMPLETE ROMANIAN EMOJI PICKER DIALOG -->
-<app-emoji-picker-dialog
-  #emojiDialog
-  [targetLabel]="emojiTargetLabel"
-  (emojiSelected)="onEmojiSelected($event)"
-></app-emoji-picker-dialog>
+<dialog #testDialog class="dlg dlg--narrow" aria-labelledby="dlg-test" (click)="onBackdrop($event)">
+  <div class="dlg__in">
+    <header><div><h2 id="dlg-test">Trimite un test</h2><p>Primești emailul adevărat, ca să îl vezi pe telefonul tău. Merge doar spre adrese interne.</p></div></header>
+    <div class="dlg__body">
+      <label class="f"><span>Adresa ta de email</span><input class="ui-input" type="email" maxlength="255" [(ngModel)]="testRecipient" /></label>
+      <ng-container *ngTemplateOutlet="problem"></ng-container>
+      @if (testSendResult; as result) {
+        <div class="ui-notice" [class.ui-notice--error]="result.status === 'failed' || result.status === 'blocked'" [class.ui-notice--warning]="result.status === 'simulated' || result.status === 'pending'" role="status">
+          @switch (result.status) {
+            @case ('sent') { Trimis la {{ result.recipient }}. Caută-l și în Promoții sau Spam. }
+            @case ('simulated') { Emailul este în regulă, dar trimiterea reală nu este pornită pe server. }
+            @case ('pending') { Testul este în curs de trimitere. }
+            @default { Testul nu a plecat. {{ result.errorMessage }} }
+          }
+        </div>
+      }
+      <footer>
+        <button class="ui-button" type="button" (click)="close('test')">Închide</button>
+        <button class="ui-button ui-button--primary" type="button" (click)="runTestSend()" [disabled]="!testRecipient.trim() || testSending">{{ testSending ? 'Se trimite…' : 'Trimite testul' }}</button>
+      </footer>
+    </div>
+  </div>
+</dialog>
+
+<dialog #publishDialog class="dlg dlg--narrow" aria-labelledby="dlg-publish" (click)="onBackdrop($event)">
+  <div class="dlg__in">
+    <header>
+      <div>
+        <h2 id="dlg-publish">{{ publishedVersion ? 'Publicat' : 'Verificare înainte de publicare' }}</h2>
+        <p>{{ publishedVersion ? 'Versiunea ' + publishedVersion + ' poate fi folosită în campanii.' : 'Publicarea nu trimite nimic. Face emailul disponibil în campanii.' }}</p>
+      </div>
+    </header>
+    <div class="dlg__body">
+      @if (publishedVersion) {
+        <footer>
+          <button class="ui-button" type="button" (click)="close('publish')">Rămân aici</button>
+          <a class="ui-button ui-button--primary" routerLink="/marketing/campaigns" (click)="close('publish')">Mergi la campanii</a>
+        </footer>
+      } @else if (checking) {
+        <div class="ui-loading"><div><div class="ui-spinner"></div>Se verifică textele, linkurile, prețurile și stocul…</div></div>
+      } @else {
+        @if (errors.length) {
+          <h3>De rezolvat</h3>
+          <ul class="checks">
+            @for (check of errors; track $index) {
+              <li><span>{{ check.text }}</span><button class="ui-button ui-button--sm" type="button" (click)="goToCheck(check)">Arată-mi</button></li>
+            }
+          </ul>
+          @if (hasStalePrices) {
+            <button class="ui-button" type="button" (click)="updateFromShop()">Pune prețurile de acum</button>
+          }
+        } @else {
+          <div class="ui-notice">Nu am găsit nimic care să oprească publicarea.</div>
+        }
+        @if (warnings.length) {
+          <h3>De verificat</h3>
+          <ul class="checks">
+            @for (check of warnings; track $index) {
+              <li><span>{{ check.text }}</span><button class="ui-button ui-button--sm" type="button" (click)="goToCheck(check)">Arată-mi</button></li>
+            }
+          </ul>
+        }
+        <ng-container *ngTemplateOutlet="problem"></ng-container>
+        <footer>
+          <button class="ui-button" type="button" (click)="close('publish')">Înapoi la email</button>
+          <button class="ui-button ui-button--primary" type="button" (click)="publish()" [disabled]="publishing || errors.length > 0">{{ publishing ? 'Se publică…' : 'Publică versiunea ' + ((template?.currentVersion || 0) + 1) }}</button>
+        </footer>
+      }
+    </div>
+  </div>
+</dialog>
+
+<dialog #confirmDialog class="dlg dlg--narrow" aria-labelledby="dlg-confirm" (click)="onBackdrop($event)">
+  <div class="dlg__in">
+    <header><div><h2 id="dlg-confirm">{{ confirmation.title }}</h2><p>{{ confirmation.text }}</p></div></header>
+    <div class="dlg__body">
+      <footer>
+        <button class="ui-button" type="button" (click)="close('confirm')">Renunță</button>
+        <button class="ui-button ui-button--primary" type="button" (click)="confirmYes()">{{ confirmation.yes }}</button>
+      </footer>
+    </div>
+  </div>
+</dialog>
+
+<app-emoji-picker-dialog #emojiDialog [targetLabel]="emojiTargetLabel" (emojiSelected)="onEmojiSelected($event)"></app-emoji-picker-dialog>

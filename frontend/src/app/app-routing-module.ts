@@ -95,6 +95,7 @@ const routes: Routes = [
       {
         path: 'marketing/templates/:id/edit',
         title: 'Edit template · MailPal',
+        canDeactivate: [(page: { canLeave(): Promise<boolean> }) => page.canLeave()],
         loadComponent: () =>
           import('./pages/marketing/template-editor/template-editor.component').then(
             (module) => module.TemplateEditorComponent,
