@@ -1,198 +1,174 @@
-<section class="ui-page template-library">
+<section class="ui-page">
   <header class="ui-hero">
     <div>
-      <h1 class="ui-title">Studio Template-uri Email</h1>
-      <p class="ui-subtitle">
-        Construiește newslettere pe blocuri e-commerce cu Brand Kit pe fiecare din cele 4 magazine, produse cu stoc live din SuppliKit și clonare rapidă între magazine.
-      </p>
+      <h1 class="ui-title">Șabloane de email</h1>
+      <p class="ui-subtitle">Pornește de la un model gata făcut sau continuă un email de-al tău.</p>
     </div>
-    <button class="ui-button ui-button--primary" type="button" (click)="openCreateModal()">
-      + Template nou
-    </button>
+    @if (tab === 'mine') {
+      <button class="ui-button ui-button--primary" type="button" (click)="openTab('models')">Email nou</button>
+    }
   </header>
 
-  @if (errorMessage) {
-    <div class="ui-notice ui-notice--error" role="alert">{{ errorMessage }}</div>
-  }
+  <div class="ui-tabs" role="group" aria-label="Șabloane">
+    <button type="button" [class.is-active]="tab === 'mine'" [attr.aria-pressed]="tab === 'mine'" (click)="openTab('mine')">Emailurile mele <strong>{{ templates.length }}</strong></button>
+    <button type="button" [class.is-active]="tab === 'models'" [attr.aria-pressed]="tab === 'models'" (click)="openTab('models')">Modele <strong>{{ starterCount }}</strong></button>
+  </div>
 
-  <div class="template-library__toolbar">
-    <div class="template-library__filters" role="tablist" aria-label="Filtru magazin">
-      <button
-        type="button"
-        class="template-library__filter-pill"
-        [class.is-active]="selectedStoreFilter === 0"
-        (click)="selectedStoreFilter = 0"
-      >
-        Toate magazinele ({{ templates.length }})
-      </button>
-      @for (kit of brandKits; track kit.domainId) {
-        <button
-          type="button"
-          class="template-library__filter-pill"
-          [class.is-active]="selectedStoreFilter === kit.domainId"
-          (click)="selectedStoreFilter = kit.domainId"
-        >
-          <span class="template-library__dot" [style.background]="kit.primaryColor"></span>
-          {{ kit.shopName }}
-        </button>
-      }
+  @if (tab === 'mine') {
+    <div class="filters">
+      <label>
+        <span>Magazin</span>
+        <select class="ui-select" [(ngModel)]="storeFilter">
+          <option [ngValue]="0">Toate magazinele</option>
+          @for (kit of brandKits; track kit.domainId) {
+            <option [ngValue]="+kit.domainId">{{ kit.shopName }}</option>
+          }
+        </select>
+      </label>
     </div>
 
-    <button class="ui-button" type="button" (click)="loadTemplates()" [disabled]="loading">
-      Reîncarcă
-    </button>
-  </div>
-
-  <div class="template-library__table-wrap">
-    <table class="template-library__table">
-      <thead>
-        <tr>
-          <th>Template</th>
-          <th>Magazin (Brand Kit)</th>
-          <th>Status</th>
-          <th>Subiect</th>
-          <th>Actualizat</th>
-          <th><span class="sr-only">Acțiuni</span></th>
-        </tr>
-      </thead>
-      <tbody>
-        @if (loading) {
-          <tr>
-            <td colspan="6" class="template-library__empty">Se încarcă template-urile...</td>
-          </tr>
-        } @else if (filteredTemplates.length === 0) {
-          <tr>
-            <td colspan="6" class="template-library__empty">
-              Niciun template găsit pentru filtrul selectat. Creează primul design e-commerce.
-            </td>
-          </tr>
-        } @else {
-          @for (template of filteredTemplates; track template.id) {
-            @let kit = brandKitFor(template.domainId);
-            <tr>
-              <td>
-                <div class="template-library__name-cell">
-                  <strong>{{ template.name }}</strong>
-                  @if (isStudioTemplate(template)) {
-                    <span class="template-library__studio-badge">Studio Blocuri</span>
-                  }
-                </div>
-                <span class="template-library__desc">{{ template.description || kit.senderEmail }}</span>
-              </td>
-              <td>
-                <span class="template-library__store-chip">
-                  <span class="template-library__dot" [style.background]="kit.primaryColor"></span>
-                  {{ kit.shopName }}
-                </span>
-              </td>
-              <td>
-                <span
-                  class="template-library__status"
-                  [class.template-library__status--active]="template.status === 'active'"
-                >
-                  {{ statusLabel(template) }}
-                </span>
-              </td>
-              <td class="template-library__subject">{{ template.subject || 'Subiect nesetat' }}</td>
-              <td>{{ template.updatedAt | date: 'short' }}</td>
-              <td>
-                <div class="template-library__row-actions">
-                  <button
-                    class="ui-button"
-                    type="button"
-                    title="Clonează și adaptează automat produsele și brandul pe alt magazin"
-                    (click)="openCloneModal(template)"
-                  >
-                    Clonează
-                  </button>
-                  <a class="ui-button ui-button--primary" [routerLink]="['/marketing/templates', template.id, 'edit']">
-                    Editează
-                  </a>
-                </div>
-              </td>
-            </tr>
-          }
+    @if (errorMessage) {
+      <div class="ui-notice ui-notice--error retry" role="alert">
+        {{ errorMessage }}
+        <button class="ui-button ui-button--sm" type="button" (click)="loadTemplates()">Încearcă din nou</button>
+      </div>
+    } @else if (loading) {
+      <div class="ui-loading"><div><div class="ui-spinner"></div>Se încarcă emailurile…</div></div>
+    } @else if (!visibleTemplates.length) {
+      <div class="ui-empty">
+        <div>
+          <p>{{ templates.length ? 'Nu ai încă emailuri pentru acest magazin.' : 'Nu ai încă niciun email.' }}</p>
+          <button class="ui-button ui-button--primary" type="button" (click)="openTab('models')">Alege un model</button>
+        </div>
+      </div>
+    } @else {
+      <ul class="cards">
+        @for (template of visibleTemplates; track template.id) {
+          <li>
+            <a class="shot" [routerLink]="['/marketing/templates', template.id, 'edit']" [attr.aria-label]="'Deschide ' + template.name">
+              <div class="shot__page" inert>
+                @if (docOf(template); as doc) {
+                  <app-email-canvas [doc]="doc" [kit]="kitFor(template.domainId)"></app-email-canvas>
+                } @else {
+                  <iframe title="" sandbox="" tabindex="-1" loading="lazy" [srcdoc]="htmlOf(template)"></iframe>
+                }
+              </div>
+            </a>
+            <h2>{{ template.name }}</h2>
+            <p>{{ template.subject || 'Fără subiect' }}</p>
+            <p class="meta">{{ kitFor(template.domainId).shopName }} · {{ template.updatedAt | date: 'd MMM' }}</p>
+            <p class="meta" [class.is-live]="template.currentVersion && template.status !== 'archived'">{{ statusLabel(template) }}</p>
+            <div class="cards__actions">
+              <a class="ui-button ui-button--sm" [routerLink]="['/marketing/templates', template.id, 'edit']">Editează</a>
+              <button class="ui-button ui-button--sm" type="button" (click)="openClone(template)">Copiază pe alt magazin</button>
+            </div>
+          </li>
         }
-      </tbody>
-    </table>
-  </div>
+      </ul>
+    }
+  } @else {
+    <div class="filters">
+      <label>
+        <span>Magazin</span>
+        <select class="ui-select" [(ngModel)]="modelStoreId" (ngModelChange)="loadModels()">
+          @for (kit of brandKits; track kit.domainId) {
+            <option [ngValue]="+kit.domainId">{{ kit.shopName }}</option>
+          }
+        </select>
+      </label>
+      <div class="chips" role="group" aria-label="Categorie">
+        <button type="button" [attr.aria-pressed]="!category" (click)="category = ''">Toate</button>
+        @for (item of categories; track item.id) {
+          <button type="button" [attr.aria-pressed]="category === item.id" (click)="category = item.id">{{ item.label }}</button>
+        }
+      </div>
+    </div>
+    <p class="note">
+      Litere mari, contrast bun și butoane ușor de apăsat pe telefon.
+      {{ withoutProducts ? 'Produsele magazinului nu au putut fi citite, deci modelele apar fără fotografii.' : 'Produsele sunt din magazinul tău, propuse ca exemplu. Le schimbi în editor.' }}
+    </p>
+
+    <ul class="cards">
+      @for (model of visibleModels; track model.starter.id) {
+        <li>
+          <button class="shot" type="button" (click)="openModel(model)" [attr.aria-label]="'Vezi modelul ' + model.starter.name">
+            <div class="shot__page" inert>
+              <app-email-canvas [doc]="model.doc" [kit]="modelKit"></app-email-canvas>
+            </div>
+          </button>
+          <h2>{{ model.starter.name }}</h2>
+          <p>{{ model.starter.when }}</p>
+        </li>
+      }
+    </ul>
+  }
 </section>
 
-<dialog #createDialog class="template-library__dialog" [attr.closedby]="'any'" aria-labelledby="create-template-title">
-  <h1 id="create-template-title">Creează template nou</h1>
-  <p class="template-library__dialog-sub">
-    Preia automat logo-ul PNG, paleta de culori, expeditorul și subsolul de dezabonare al magazinului ales.
-  </p>
-
-  <label for="template-store">Magazin</label>
-  <select id="template-store" class="ui-select" [(ngModel)]="newTemplateDomainId">
-    @for (kit of brandKits; track kit.domainId) {
-      <option [ngValue]="kit.domainId">{{ kit.shopName }} ({{ kit.shopDomain }})</option>
-    }
-  </select>
-
-  <label for="template-name">Nume template</label>
-  <input
-    id="template-name"
-    class="ui-input"
-    type="text"
-    maxlength="180"
-    [(ngModel)]="newTemplateName"
-    (keyup.enter)="createTemplate()"
-    placeholder="Ex: Noutăți Lenjerii Finet — Decembrie"
-    autofocus
-  />
-
-  <div class="template-library__modal-actions">
-    <button class="ui-button" type="button" (click)="closeCreateModal()">Anulează</button>
-    <button
-      class="ui-button ui-button--primary"
-      type="button"
-      (click)="createTemplate()"
-      [disabled]="!newTemplateName.trim() || creating"
-    >
-      {{ creating ? 'Se creează...' : 'Deschide în Studio' }}
-    </button>
-  </div>
+<dialog #previewDialog class="dlg dlg--preview" aria-labelledby="dlg-model" (click)="onBackdrop($event)" (close)="picked = null">
+  @if (picked; as model) {
+    <div class="preview">
+      <div class="preview__stage" tabindex="0" role="region" aria-label="Cum arată emailul">
+        <app-email-canvas inert [doc]="model.doc" [kit]="modelKit" [mobile]="previewMobile"></app-email-canvas>
+      </div>
+      <div class="preview__side">
+        <div class="preview__head">
+          <h2 id="dlg-model">{{ model.starter.name }}</h2>
+          <button class="ui-icon-button" type="button" (click)="close('preview')" aria-label="Închide">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
+        </div>
+        <p>{{ model.starter.when }}</p>
+        <div class="chips" role="group" aria-label="Mărimea ecranului">
+          <button type="button" [attr.aria-pressed]="!previewMobile" (click)="previewMobile = false">Calculator</button>
+          <button type="button" [attr.aria-pressed]="previewMobile" (click)="previewMobile = true">Telefon</button>
+        </div>
+        <dl>
+          <dt>Subiect propus</dt>
+          <dd>{{ model.starter.subject }}</dd>
+          <dt>Text de lângă subiect</dt>
+          <dd>{{ model.starter.preheader }}</dd>
+        </dl>
+        @if (pickedTodo.length) {
+          <div>
+            <h3>Ce scrii tu înainte de publicare</h3>
+            <ul class="todo">
+              @for (item of pickedTodo; track $index) {
+                <li>{{ item }}</li>
+              }
+            </ul>
+          </div>
+        }
+        <form (ngSubmit)="createFromModel()">
+          <label for="model-name">Numele emailului</label>
+          <input id="model-name" name="name" class="ui-input" type="text" maxlength="180" [(ngModel)]="pickedName" />
+          @if (dialogError) {
+            <div class="ui-notice ui-notice--error" role="alert">{{ dialogError }}</div>
+          }
+          <button class="ui-button ui-button--primary" type="submit" [disabled]="!pickedName.trim() || creating">{{ creating ? 'Se creează…' : 'Folosește modelul' }}</button>
+        </form>
+      </div>
+    </div>
+  }
 </dialog>
 
-<dialog #cloneDialog class="template-library__dialog" [attr.closedby]="'any'" aria-labelledby="clone-template-title">
-  <h1 id="clone-template-title">Clonează pe alt magazin</h1>
-  <p class="template-library__dialog-sub">
-    Înlocuiește automat logo-ul, culorile, subsolul și rescrie linkurile + titlurile produselor din SuppliKit pentru magazinul destinație.
-  </p>
-
-  <label for="clone-target-store">Magazin destinație</label>
-  <select
-    id="clone-target-store"
-    class="ui-select"
-    [(ngModel)]="cloneTargetDomainId"
-    (ngModelChange)="onCloneStoreChange()"
-  >
-    @for (kit of brandKits; track kit.domainId) {
-      <option [ngValue]="kit.domainId">{{ kit.shopName }} ({{ kit.shopDomain }})</option>
+<dialog #cloneDialog class="dlg" aria-labelledby="dlg-clone" (click)="onBackdrop($event)">
+  <form class="clone" (ngSubmit)="confirmClone()">
+    <h2 id="dlg-clone">Copiază pe alt magazin</h2>
+    <p>Sigla, culorile, linkurile și prețurile devin cele ale magazinului ales.</p>
+    <label for="clone-store">Magazin</label>
+    <select id="clone-store" name="store" class="ui-select" [ngModel]="cloneTargetDomainId" (ngModelChange)="setCloneTarget($event)">
+      @for (kit of brandKits; track kit.domainId) {
+        <option [ngValue]="+kit.domainId">{{ kit.shopName }}</option>
+      }
+    </select>
+    <label for="clone-name">Numele copiei</label>
+    <input id="clone-name" name="name" class="ui-input" type="text" maxlength="180" [(ngModel)]="cloneName" />
+    @if (dialogError) {
+      <div class="ui-notice ui-notice--error" role="alert">{{ dialogError }}</div>
     }
-  </select>
-
-  <label for="clone-template-name">Nume template nou</label>
-  <input
-    id="clone-template-name"
-    class="ui-input"
-    type="text"
-    maxlength="180"
-    [(ngModel)]="cloneName"
-    (keyup.enter)="confirmClone()"
-  />
-
-  <div class="template-library__modal-actions">
-    <button class="ui-button" type="button" (click)="closeCloneModal()">Anulează</button>
-    <button
-      class="ui-button ui-button--primary"
-      type="button"
-      (click)="confirmClone()"
-      [disabled]="!cloneName.trim() || cloning"
-    >
-      {{ cloning ? 'Se clonează...' : 'Clonează și deschide' }}
-    </button>
-  </div>
+    <div class="clone__actions">
+      <button class="ui-button" type="button" (click)="close('clone')">Renunță</button>
+      <button class="ui-button ui-button--primary" type="submit" [disabled]="!cloneName.trim() || cloning">{{ cloning ? 'Se copiază…' : 'Copiază și deschide' }}</button>
+    </div>
+  </form>
 </dialog>

@@ -1,4 +1,5 @@
 import { Component } from '@angular/core';
+import { Router } from '@angular/router';
 import { AuthService } from '../auth/services/auth.service';
 
 @Component({
@@ -44,9 +45,22 @@ export class LayoutComponent {
     },
   ];
 
-  constructor(public authService: AuthService) {}
+  constructor(
+    public authService: AuthService,
+    private readonly router: Router,
+  ) {}
+
+  /** The template editor needs the whole screen; its own back link leads out. */
+  get fullscreen(): boolean {
+    return /^\/marketing\/templates\/\d+\/edit/.test(this.router.url);
+  }
 
   logout(): void {
     this.authService.logout();
+  }
+
+  /** Returns nothing on purpose: a `false` from the template would cancel Escape for open dialogs. */
+  closeSidebar(): void {
+    this.sidebarOpen = false;
   }
 }

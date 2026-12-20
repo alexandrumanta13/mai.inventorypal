@@ -1,4 +1,4 @@
-<div class="app-shell" (keydown.escape)="sidebarOpen = false">
+<div class="app-shell" [class.app-shell--fullscreen]="fullscreen" (keydown.escape)="closeSidebar()">
   <header class="app-topbar">
     <button
       class="ui-icon-button"
