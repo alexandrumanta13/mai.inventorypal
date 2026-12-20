@@ -53,7 +53,10 @@ export class AudienceFlowComponent implements OnInit, OnDestroy {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly zone = inject(NgZone);
   private readonly resize = new ResizeObserver(([entry]) =>
-    this.zone.run(() => (this.width = Math.max(240, Math.round(entry.contentRect.width)))),
+    // Waiting a frame keeps the redraw out of the observer's own loop.
+    requestAnimationFrame(() =>
+      this.zone.run(() => (this.width = Math.max(240, Math.round(entry.contentRect.width)))),
+    ),
   );
 
   ngOnInit(): void {

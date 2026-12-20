@@ -1,0 +1,193 @@
+<dialog #dialog aria-labelledby="builder-title" (close)="count = null">
+  <form (ngSubmit)="save()">
+    <header>
+      <h2 id="builder-title">
+        {{ nameOnly ? 'Redenumește segmentul' : editing ? 'Editează segmentul' : 'Segment nou' }}
+      </h2>
+      <button class="ui-icon-button" type="button" aria-label="Închide" (click)="close()">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg>
+      </button>
+    </header>
+
+    @if (!editing) {
+      <div class="ui-tabs" role="group" aria-label="Cum alegi contactele">
+        <button type="button" [class.is-active]="mode === 'rules'" [attr.aria-pressed]="mode === 'rules'" (click)="setMode('rules')">
+          După reguli
+        </button>
+        <button type="button" [class.is-active]="mode === 'manual_upload'" [attr.aria-pressed]="mode === 'manual_upload'" (click)="setMode('manual_upload')">
+          Din listă de adrese
+        </button>
+      </div>
+    }
+
+    <div class="pair">
+      <div class="ui-field">
+        <label class="ui-label" for="segment-name">Nume</label>
+        <input
+          id="segment-name"
+          class="ui-input"
+          name="name"
+          maxlength="180"
+          autocomplete="off"
+          placeholder="De exemplu: Au cumpărat iarna trecută"
+          [(ngModel)]="name"
+          (change)="recount()"
+        />
+      </div>
+      @if (!nameOnly) {
+        <div class="ui-field">
+          <label class="ui-label" for="segment-store">Magazin</label>
+          <select id="segment-store" class="ui-select" name="store" [(ngModel)]="domainId" (ngModelChange)="recount()">
+            @for (store of stores; track store.domainId) {
+              <option [ngValue]="+store.domainId">{{ store.shopName }}</option>
+            }
+          </select>
+        </div>
+      }
+    </div>
+
+    @if (nameOnly) {
+      <p class="hint">Lista are {{ editing!.cachedCount | number }} contacte fixe. Poți schimba doar numele.</p>
+    } @else if (mode === 'rules') {
+      <fieldset>
+        <legend>Contactele care</legend>
+        @for (condition of conditions; track condition; let index = $index) {
+          @let field = fieldOf(condition.field);
+          <div class="rule">
+            <span class="rule__join">
+              @if (index === 1) {
+                <select class="ui-select" name="match" aria-label="Cum se leagă regulile" [(ngModel)]="matchMode" (ngModelChange)="recount()">
+                  <option value="all">și</option>
+                  <option value="any">sau</option>
+                </select>
+              } @else if (index > 1) {
+                {{ matchMode === 'any' ? 'sau' : 'și' }}
+              }
+            </span>
+            <select
+              class="ui-select rule__field"
+              [name]="'field-' + index"
+              [attr.aria-label]="'Regula ' + (index + 1)"
+              [ngModel]="condition.field"
+              (ngModelChange)="changeField(condition, $event)"
+            >
+              @for (group of groups; track group.name) {
+                <optgroup [label]="group.name">
+                  @for (option of group.fields; track option.key) {
+                    <option [value]="option.key">{{ option.label }}</option>
+                  }
+                </optgroup>
+              }
+            </select>
+            <span class="rule__value">
+              @if (field?.kind === 'number') {
+                <select
+                  class="ui-select"
+                  [name]="'operator-' + index"
+                  aria-label="Comparație"
+                  [ngModel]="condition.operator || 'gte'"
+                  (ngModelChange)="condition.operator = $event; recount()"
+                >
+                  @for (operator of operators; track operator[0]) {
+                    <option [value]="operator[0]">{{ operator[1] }}</option>
+                  }
+                </select>
+              }
+              @if (field?.kind === 'choice') {
+                <select class="ui-select" [name]="'value-' + index" aria-label="Valoare" [(ngModel)]="condition.value" (ngModelChange)="recount()">
+                  @for (key of objectKeys(field!.choices!); track key) {
+                    <option [value]="key">{{ field!.choices![key] }}</option>
+                  }
+                </select>
+              } @else {
+                <input
+                  class="ui-input"
+                  [type]="field?.kind === 'text' ? 'text' : 'number'"
+                  [name]="'value-' + index"
+                  aria-label="Valoare"
+                  [attr.min]="field?.kind === 'days' ? 1 : 0"
+                  [attr.max]="field?.kind === 'days' ? 3650 : null"
+                  step="any"
+                  [(ngModel)]="condition.value"
+                  (ngModelChange)="recount()"
+                />
+              }
+              @if (field?.unit) {
+                <span>{{ field!.unit }}</span>
+              }
+            </span>
+            @if (conditions.length > 1) {
+              <button class="ui-icon-button" type="button" [attr.aria-label]="'Șterge regula ' + (index + 1)" (click)="removeCondition(index)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg>
+              </button>
+            }
+          </div>
+        }
+        @if (conditions.length < maxConditions) {
+          <button class="ui-button ui-button--sm add" type="button" (click)="addCondition()">Adaugă o regulă</button>
+        }
+      </fieldset>
+      <p class="hint">Segmentul se actualizează singur când apar comenzi sau clienți noi.</p>
+    } @else {
+      <div class="ui-field">
+        <label class="ui-label" for="segment-emails">Adrese de email, una pe rând</label>
+        <textarea
+          id="segment-emails"
+          class="ui-textarea"
+          name="emails"
+          rows="6"
+          placeholder="ana@example.ro"
+          [(ngModel)]="emailsText"
+          (ngModelChange)="readEmails()"
+        ></textarea>
+      </div>
+      <label class="ui-button file">
+        {{ fileName ? 'Alege alt fișier' : 'Încarcă un fișier CSV sau TXT' }}
+        <input type="file" accept=".csv,.txt" (change)="pickFile($event)" />
+      </label>
+      <p class="hint">Lista rămâne fixă. Intră doar adresele care există deja în MailPal.</p>
+    }
+
+    @if (!nameOnly) {
+      <output class="count" [attr.aria-busy]="counting">
+        @if (tooManyEmails) {
+          <strong>Prea multe adrese</strong>
+          <span>Lista are {{ emails.length | number }}. Împarte fișierul în bucăți de cel mult 50.000.</span>
+        } @else if (countError) {
+          <strong>{{ countError }}</strong>
+          <button class="ui-link" type="button" (click)="recount()">Încearcă din nou</button>
+        } @else if (count) {
+          <strong>{{ count.total | number }} {{ count.total === 1 ? 'contact' : 'contacte' }}</strong>
+          <span>
+            din care {{ count.safeToSend | number }} pot primi emailuri.
+            @if (count.unmatchedEmails) {
+              {{ count.unmatchedEmails | number }} adrese nu sunt în MailPal și nu intră.
+            }
+          </span>
+        } @else if (counting) {
+          <strong>Se numără</strong>
+          <span>Verificăm câte contacte se potrivesc.</span>
+        } @else {
+          <strong>Niciun contact încă</strong>
+          <span>{{ mode === 'rules' ? 'Completează fiecare regulă.' : 'Adaugă cel puțin o adresă.' }}</span>
+        }
+      </output>
+    }
+
+    @if (count?.isRiskyName) {
+      <p class="ui-notice ui-notice--warning">
+        Numele sugerează dezabonați sau adrese respinse. La trimitere ți se va cere o confirmare.
+      </p>
+    }
+    @if (error) {
+      <p class="ui-notice ui-notice--error" role="alert">{{ error }}</p>
+    }
+
+    <footer>
+      <button class="ui-button" type="button" (click)="close()">Renunță</button>
+      <button class="ui-button ui-button--primary" type="submit" [disabled]="!canSave">
+        {{ saving ? 'Se salvează' : 'Salvează segmentul' }}
+      </button>
+    </footer>
+  </form>
+</dialog>

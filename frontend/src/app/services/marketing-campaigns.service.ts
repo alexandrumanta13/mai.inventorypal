@@ -69,6 +69,7 @@ export interface MarketingCampaign {
   snapshotAt: string | null;
   snapshotCount: number;
   snapshotExcludedCount: number;
+  snapshotSummary?: Partial<MarketingAudiencePreview> | null;
   dryRunAt: string | null;
   dryRunEligibleCount: number;
   dryRunSuppressedCount: number;
@@ -160,6 +161,30 @@ export interface MarketingDryRunResult {
   suppressed: number;
 }
 
+export interface SegmentCondition {
+  field: string;
+  operator?: string;
+  value: number | string | string[];
+}
+
+export interface MarketingSegmentPayload {
+  name: string;
+  domainId?: number;
+  matchMode?: 'all' | 'any';
+  sourceType?: 'rules' | 'manual_upload';
+  sourceLabel?: string;
+  conditions?: SegmentCondition[];
+  emails?: string[];
+  isLocked?: boolean;
+}
+
+export interface MarketingSegmentCount {
+  total: number;
+  safeToSend: number;
+  unmatchedEmails?: number;
+  isRiskyName: boolean;
+}
+
 export interface MarketingSegment {
   id: number;
   name: string;
@@ -167,7 +192,7 @@ export interface MarketingSegment {
   domainId: number | null;
   shopDomain: string | null;
   matchMode: 'all' | 'any';
-  conditions: Array<{ field: string; operator?: string; value: any }> | null;
+  conditions: SegmentCondition[] | null;
   sourceType: 'rules' | 'manual_upload' | 'split';
   sourceLabel: string | null;
   isLocked: boolean;
@@ -199,12 +224,12 @@ export interface DomainWarmupState {
   shopDomain: string;
   warmupStage: number;
   dailyCap: number;
-  sentToday: number;
+  sentTodayCount: number;
   sentTodayDate: string | null;
   maxUnengagedSharePercent: number;
   autoAdvanceEnabled: boolean;
-  circuitBreakerTrippedAt: string | null;
-  circuitBreakerReason: string | null;
+  circuitTrippedAt: string | null;
+  circuitTrippedReason: string | null;
 }
 
 export interface CampaignResultsReport {
@@ -267,13 +292,11 @@ export class MarketingCampaignsService {
     name: string,
     templateId: number,
     domainId?: number,
-    audienceFilter?: MarketingAudienceFilter,
   ): Observable<MarketingCampaign> {
     return this.http.post<MarketingCampaign>('/api/marketing/campaigns', {
       name,
       templateId,
       ...(domainId ? { domainId } : {}),
-      ...(audienceFilter ? { audienceFilter } : {}),
     });
   }
 
@@ -360,17 +383,21 @@ export class MarketingCampaignsService {
     );
   }
 
-  createSegment(payload: {
-    name: string;
-    description?: string;
-    domainId?: number;
-    sourceType?: 'rules' | 'manual_upload';
-    sourceLabel?: string;
-    conditions?: Array<{ field: string; operator?: string; value: any }>;
-    emails?: string[];
-    isLocked?: boolean;
-  }): Observable<MarketingSegment> {
+  previewSegment(
+    payload: Partial<MarketingSegmentPayload>,
+  ): Observable<MarketingSegmentCount> {
+    return this.http.post<MarketingSegmentCount>('/api/marketing/segments/preview', payload);
+  }
+
+  createSegment(payload: MarketingSegmentPayload): Observable<MarketingSegment> {
     return this.http.post<MarketingSegment>('/api/marketing/segments', payload);
+  }
+
+  updateSegment(
+    id: number,
+    payload: Partial<MarketingSegmentPayload>,
+  ): Observable<MarketingSegment> {
+    return this.http.patch<MarketingSegment>(`/api/marketing/segments/${id}`, payload);
   }
 
   splitSegment(
